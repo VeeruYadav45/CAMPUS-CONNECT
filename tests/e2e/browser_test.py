@@ -210,6 +210,19 @@ try:
     d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="messages"]')); time.sleep(2)
     contacts = d.find_element(By.ID, "chat-partners-list").text
     check("chat lists only connections", "Mallory" in contacts and "Ravi" not in contacts, contacts)
+
+    # Unread badge: Mallory writes while Aditya is on another tab
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="feed"]')); time.sleep(1)
+    badge = lambda: d.find_element(By.ID, "messages-badge")
+    check("no unread badge before any message", "hidden" in badge().get_attribute("class"))
+    mid = conn.execute("INSERT INTO messages (sender_id, receiver_id, content) VALUES (2, 1, 'are you free?') RETURNING id").fetchone()[0]
+    d.execute_script("document.dispatchEvent(new Event('visibilitychange'))"); time.sleep(2)   # same as coming back to the tab
+    check("badge shows 1 unread on Direct Messages", "hidden" not in badge().get_attribute("class") and badge().text == "1", (badge().get_attribute("class"), badge().text))
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="messages"]')); time.sleep(3)
+    check("opening the chat shows the message", "are you free?" in d.find_element(By.ID, "chat-messages-thread").text)
+    check("opening the chat clears the badge", "hidden" in badge().get_attribute("class"), badge().text)
+    row = conn.execute("SELECT last_read_id FROM message_reads WHERE reader_id = 1 AND partner_id = 2").fetchone()
+    check("read pointer saved up to that message", row and row[0] == mid, row)
 finally:
     d.quit(); srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")

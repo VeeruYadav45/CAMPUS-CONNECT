@@ -391,6 +391,15 @@ SCHEMA_STATEMENTS = [
         student_id INTEGER PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
         role VARCHAR(20) NOT NULL
     )""",
+    # Unread DMs: one "last read" pointer per (reader, chat partner). Messages from
+    # the partner with a higher id than the pointer are unread. Opening the chat
+    # moves the pointer forward; it never moves back.
+    """CREATE TABLE IF NOT EXISTS message_reads (
+        reader_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        partner_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        last_read_id INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (reader_id, partner_id)
+    )""",
 ]
 for _stmt in SCHEMA_STATEMENTS:
     try:
@@ -600,6 +609,28 @@ class handler(BaseHTTPRequestHandler):
                 sql = "SELECT id, sender_id as \"senderId\", receiver_id as \"receiverId\", content, to_char(created_at, 'YYYY-MM-DD HH24:MI:SS') as timestamp FROM messages WHERE (sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1) ORDER BY id;"
                 res = query_neon(sql, [u1, u2])
                 self.send_json(res.get("rows", []))
+            except Exception as e:
+                self.send_error_json(e)
+            return
+
+        # 6a. GET /api/messages/unread  — your unread DMs: {"total": n, "byPartner": {"<id>": n}}
+        #     Only chats with current connections count: those are the only chats you
+        #     can open, so every badge can be cleared.
+        if path.endswith('/api/messages/unread'):
+            try:
+                me = self.current_student_id()
+                rows = query_neon("""
+                    SELECT m.sender_id AS "partnerId", COUNT(*) AS n
+                    FROM messages m
+                    LEFT JOIN message_reads r ON r.reader_id = $1 AND r.partner_id = m.sender_id
+                    WHERE m.receiver_id = $1
+                      AND m.id > COALESCE(r.last_read_id, 0)
+                      AND EXISTS (SELECT 1 FROM connections c
+                                  WHERE c.student_a = LEAST(m.sender_id, $1)
+                                    AND c.student_b = GREATEST(m.sender_id, $1))
+                    GROUP BY m.sender_id;""", [me]).get("rows", [])
+                by_partner = {str(r["partnerId"]): int(r["n"]) for r in rows}
+                self.send_json({"total": sum(by_partner.values()), "byPartner": by_partner})
             except Exception as e:
                 self.send_error_json(e)
             return
@@ -1157,6 +1188,31 @@ class handler(BaseHTTPRequestHandler):
                 sql = "INSERT INTO group_posts (group_id, author_id, author_name, content) VALUES ($1, $2, $3, $4) RETURNING id, author_id as \"studentId\", author_name as \"authorName\", content, to_char(created_at, 'YYYY-MM-DD HH24:MI:SS') as timestamp;"
                 res = query_neon(sql, [g_id, student_id, author_name, content])
                 self.send_json(res["rows"][0], 200)
+            except Exception as e:
+                self.send_error_json(e)
+            return
+
+        # 9a. POST /api/messages/read {partnerId, upToId}  — mark your chat with partnerId
+        #     read up to message upToId (the newest one the page has shown, so a message
+        #     arriving meanwhile stays unread). The pointer only ever moves forward.
+        if path.endswith('/api/messages/read'):
+            try:
+                me = self.current_student_id()
+                partner = to_int(body.get('partnerId'), "partnerId")
+                up_to = to_int(body.get('upToId'), "upToId")
+                if partner == me:
+                    raise BadRequest("partnerId must be someone else")
+                if not query_neon("SELECT 1 FROM students WHERE id = $1;", [partner]).get("rows"):
+                    raise ApiError("student not found", 404)
+                up_to = max(0, min(up_to, 2**31 - 1))   # stay inside INTEGER
+                rows = query_neon("""
+                    INSERT INTO message_reads (reader_id, partner_id, last_read_id)
+                    SELECT $1::int, $2::int, COALESCE(MAX(id), 0) FROM messages
+                    WHERE sender_id = $2::int AND receiver_id = $1::int AND id <= $3::int
+                    ON CONFLICT (reader_id, partner_id) DO UPDATE
+                        SET last_read_id = GREATEST(message_reads.last_read_id, EXCLUDED.last_read_id)
+                    RETURNING last_read_id AS "lastReadId";""", [me, partner, up_to]).get("rows", [])
+                self.send_json({"partnerId": partner, "lastReadId": int(rows[0]["lastReadId"]) if rows else 0})
             except Exception as e:
                 self.send_error_json(e)
             return
