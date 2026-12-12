@@ -1,0 +1,275 @@
+/* ==========================================================================
+   Campus Connect - phone layout for the signed-in app (<= 860px)
+   Desktop (> 860px) is untouched: everything below the first block lives
+   inside the media query. Loaded after style.css so equal-specificity rules win.
+   ========================================================================== */
+
+/* Phone-only chrome stays out of the desktop layout entirely */
+.m-tabbar, .m-sheet, .m-sheet-backdrop, .chat-back { display: none; }
+
+@media (max-width: 860px) {
+  :root {
+    --nav-height: 56px;
+    --m-bar-h: 60px;
+    --m-safe: env(safe-area-inset-bottom, 0px);
+    --m-pad: 16px;
+    --m-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --m-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  /* Never scroll sideways: anything wider than the screen wraps or scrolls inside its own box */
+  html, body { overflow-x: hidden; max-width: 100%; }
+  img, svg, canvas, video { max-width: 100%; }
+
+  /* ---- shell ------------------------------------------------------------- */
+  .sidebar { display: none !important; }          /* incl. the stats box */
+  .app-layout { display: block; min-height: 0; }
+  .content-viewport {
+    padding: 16px var(--m-pad) calc(var(--m-bar-h) + var(--m-safe) + 72px);   /* 72 = room for the cat */
+    overflow: visible;
+    min-width: 0;
+  }
+  body.landing-active .m-tabbar, body.ld-boot .m-tabbar,
+  body.landing-active .m-sheet, body.ld-boot .m-sheet,
+  body.landing-active .m-sheet-backdrop, body.ld-boot .m-sheet-backdrop { display: none !important; }
+
+  /* ---- compact top bar: logo + name + my avatar -------------------------- */
+  .navbar { padding: 0 var(--m-pad); gap: 12px; }
+  .nav-brand { gap: 10px; min-width: 0; }
+  .nav-brand .brand-logo { width: 34px; height: 34px; flex-shrink: 0; }
+  .nav-brand .brand-logo img { width: 34px !important; height: 34px !important; }
+  .brand-text { display: flex; align-items: center; min-width: 0; }
+  .brand-title { font-size: 1.05rem; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+  .brand-badge, .nav-status, .nav-about, .nav-ms-auth .ms-badge, #btn-ms-logout, #btn-ms-login span { display: none !important; }
+  #btn-my-profile > span:not(.my-profile-avatar) { display: none; }
+  .nav-ms-auth { margin-left: auto; }
+  #ms-user-profile { align-items: center; }
+  #btn-my-profile {
+    width: 44px; height: 44px; padding: 0; margin: 0 -6px 0 0 !important;
+    background: transparent; border: 0; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  #btn-my-profile .my-profile-avatar .av { width: 34px; height: 34px; font-size: 0.85rem; }
+  #btn-my-profile .my-profile-avatar .av-mono { font-size: 0.85rem; }
+
+  /* ---- bottom tab bar ---------------------------------------------------- */
+  .m-tabbar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed; left: 0; right: 0; bottom: 0;
+    z-index: 900;
+    padding: 0 4px var(--m-safe);
+    background: rgba(10, 14, 23, 0.94);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .m-tab {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    min-height: var(--m-bar-h); min-width: 44px;
+    background: none; border: 0; cursor: pointer;
+    color: var(--text-muted);
+    font-family: inherit; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.01em;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 160ms ease, transform 120ms var(--m-ease-out);
+  }
+  .m-tab:active { transform: scale(0.94); }
+  .m-tab::before {                     /* active marker on the top edge */
+    content: ''; position: absolute; top: -1px; left: 28%; right: 28%; height: 3px;
+    border-radius: 0 0 3px 3px; background: var(--primary);
+    transform: scaleX(0); transition: transform 200ms var(--m-ease-out);
+  }
+  .m-tab.active { color: #a5b4fc; }
+  .m-tab.active::before { transform: scaleX(1); }
+  .m-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 10px; }
+  .m-tab-icon { position: relative; display: inline-flex; }
+  .m-badge {
+    position: absolute; top: -5px; left: calc(100% - 8px);
+    min-width: 18px; padding: 0 5px; border-radius: 999px;
+    background: #ef4444; color: #fff; font-size: 0.6875rem; font-weight: 700; line-height: 18px; text-align: center;
+    box-shadow: 0 0 0 2px #0a0e17;
+  }
+  .m-dot {
+    position: absolute; top: -2px; right: -3px; width: 10px; height: 10px; border-radius: 50%;
+    background: #ef4444; box-shadow: 0 0 0 2px #0a0e17;
+  }
+  .m-badge.hidden, .m-dot.hidden, .m-sheet .nav-badge.hidden { display: none; }
+
+  /* ---- More sheet --------------------------------------------------------- */
+  .m-sheet-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 1090;
+    background: rgba(0, 0, 0, 0.6);
+    opacity: 0; transition: opacity 220ms var(--m-ease-out);
+  }
+  .m-sheet-backdrop.open { opacity: 1; }
+  .m-sheet {
+    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 1100;
+    max-height: 85dvh; overflow-y: auto;
+    padding: 8px 12px calc(12px + var(--m-safe));
+    background: #111726;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.5);
+    transform: translateY(100%);
+    transition: transform 320ms var(--m-ease-drawer);
+  }
+  .m-sheet.open { transform: translateY(0); }
+  .m-sheet[hidden], .m-sheet-backdrop[hidden] { display: none; }
+  .m-sheet-grip { width: 40px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.2); margin: 0 auto 8px; }
+  .m-sheet-list { display: flex; flex-direction: column; }
+  .m-sheet-item {
+    display: flex; align-items: center; gap: 14px;
+    width: 100%; min-height: 56px; padding: 0 12px;
+    background: none; border: 0; border-radius: 12px; cursor: pointer;
+    color: var(--text-main); font-family: inherit; font-size: 1rem; font-weight: 600; text-align: left;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms ease;
+  }
+  .m-sheet-item:active { background: rgba(255, 255, 255, 0.07); }
+  .m-sheet-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .m-sheet-item svg { flex-shrink: 0; color: var(--text-muted); }
+  .m-sheet-item + .m-sheet-item { border-top: 1px solid rgba(255, 255, 255, 0.05); }
+  .m-sheet-item .nav-badge { margin-left: auto; }
+  .m-sheet-danger, .m-sheet-danger svg { color: #f87171; }
+
+  /* ---- panes ------------------------------------------------------------- */
+  .tab-pane { animation: mFade 160ms var(--m-ease-out); }
+  @keyframes mFade { from { opacity: 0; } to { opacity: 1; } }
+
+  .view-header { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 16px; }
+  .view-title { font-size: 1.5rem; line-height: 1.2; }
+  .view-subtitle { font-size: 0.9rem; }
+  .header-actions { flex-wrap: wrap; gap: 8px; }
+  .header-actions .btn { flex: 1 1 auto; min-height: 44px; }
+  .btn { min-height: 40px; }
+  .btn-sm { min-height: 36px; }
+  .glass-card, .filter-card { padding: 1rem; }
+  body { font-size: 15px; }
+  input, select, textarea { font-size: 16px; }     /* no zoom-on-focus on phones */
+  input[type="checkbox"], input[type="radio"], input[type="range"] { font-size: inherit; }
+
+  /* directory */
+  .filter-card { flex-direction: column; align-items: stretch; gap: 12px; margin-bottom: 16px; }
+  .search-input-wrap { width: 100%; flex: none; }
+  .search-input-wrap input, .filter-actions select { min-height: 44px; }
+  .filter-actions { gap: 8px; }
+  .filter-actions select { flex: 1; min-width: 0; }
+  .filter-actions .btn { min-width: 44px; min-height: 44px; }
+  .students-grid { grid-template-columns: 1fr; gap: 12px; }
+  .student-card, .group-card, .feed-post-card, .project-card-item, .candidate-card { min-width: 0; overflow-wrap: anywhere; }
+  .card-actions-row { flex-wrap: wrap; }
+  .card-actions-row .btn { flex: 1 1 auto; min-height: 44px; }
+
+  /* feed */
+  .feed-layout { gap: 16px; }
+  .feed-post-card { padding: 1rem; }
+  .creator-footer { gap: 8px; flex-wrap: wrap; }
+  .search-input-trie { font-size: 16px; }
+
+  /* projects: list, then details, then Top-K candidates */
+  .projects-layout { grid-template-columns: 1fr; min-height: 0; gap: 16px; }
+  .posts-vlist { max-height: none; overflow: visible; }
+  #project-active-details, #project-empty-state { scroll-margin-top: calc(var(--nav-height) + 12px); }
+  .empty-state-card { min-height: 160px; height: auto; }
+  .project-title-large { font-size: 1.25rem; }
+  .project-detail-actions { flex-wrap: wrap; }
+  .topk-filter-bar { flex-wrap: wrap; gap: 10px; }
+  .candidate-cards-grid { grid-template-columns: 1fr; }
+  .candidate-card { padding-top: 2.6rem; }
+
+  /* groups */
+  .groups-grid { grid-template-columns: 1fr; gap: 12px; }
+
+  /* network graph: full width, then the panels below it */
+  .network-layout { grid-template-columns: 1fr; height: auto; gap: 16px; }
+  .graph-canvas-container { height: clamp(320px, 55dvh, 480px); }
+  .graph-overlay-legend { top: 8px; left: 8px; padding: 0.5rem; font-size: 0.75rem; gap: 0.25rem; }
+  .network-inspector-panel { min-width: 0; }
+  .pymk-list { max-height: none; }
+
+  /* ---- direct messages: list -> thread ------------------------------------ */
+  #tab-messages .chat-container { display: block; height: auto; min-height: 0; border-radius: var(--radius-md); }
+  #tab-messages .chat-sidebar { width: 100%; border-right: 0; }
+  #tab-messages .chat-main { display: none; }
+  .chat-partner-item { min-height: 64px; }
+  #tab-messages.chat-open > .view-header { display: none; }
+  #tab-messages.chat-open .chat-sidebar { display: none; }
+  #tab-messages.chat-open .chat-main { display: flex; height: 100%; }
+  #tab-messages.chat-open .chat-container {
+    display: flex; flex-direction: column;
+    height: calc(100dvh - var(--nav-height) - 16px - var(--m-bar-h) - var(--m-safe) - 24px);
+    min-height: 320px;
+  }
+  .chat-header { display: flex; align-items: center; gap: 4px; padding: 8px 12px 8px 4px; }
+  .chat-back {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 44px; height: 44px; background: none; border: 0; border-radius: 50%;
+    color: var(--text-main); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .chat-back:active { background: rgba(255, 255, 255, 0.08); }
+  .chat-partner-info { min-width: 0; flex: 1; }
+  .chat-partner-info > div { min-width: 0; }
+  .chat-partner-info .small { display: block; }
+  .chat-partner-info h3, .chat-partner-info .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-messages { min-height: 0; flex: 1; }
+  .chat-input-bar { padding: 8px 12px; gap: 8px; flex-shrink: 0; }
+  .chat-input-bar input { min-height: 44px; min-width: 0; }
+  .chat-input-bar .btn { min-height: 44px; min-width: 44px; padding: 0 14px; }
+  .chat-input-bar .btn span { display: none; }
+
+  /* ---- modals become full-screen sheets ----------------------------------- */
+  .modal-backdrop { padding: 0; align-items: stretch; justify-content: stretch; background: #0d1220; backdrop-filter: none; }
+  .modal-box, .modal-box.modal-lg {
+    max-width: none; width: 100%; height: 100%; max-height: none;
+    border: 0; border-radius: 0; box-shadow: none;
+    display: flex; flex-direction: column; overflow-y: auto;
+    animation: mModalIn 260ms var(--m-ease-out);
+  }
+  @keyframes mModalIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+  #modal-onboarding .modal-box, .ep-box { max-height: none; }
+  .modal-header {
+    position: sticky; top: 0; z-index: 2; flex-shrink: 0;
+    padding: 8px 8px 8px 16px; min-height: 56px; background: #111726;
+  }
+  .modal-header h2 { font-size: 1.15rem; }
+  .modal-header .btn-close-modal {
+    width: 44px; height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 1.9rem; line-height: 1; border-radius: 50%; color: var(--text-main);
+  }
+  .modal-header .btn-close-modal:active { background: rgba(255, 255, 255, 0.08); }
+  .modal-form { padding: 16px; flex: 1 0 auto; }
+  .form-row { grid-template-columns: 1fr; gap: 1.15rem; }
+  .modal-footer {
+    position: sticky; bottom: 0; z-index: 2; margin: auto -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    background: #111726; border-top: 1px solid var(--border-color);
+  }
+  .modal-footer .btn { flex: 1; min-height: 46px; }
+  .modal-footer .btn-close-modal { font-size: 0.9rem; color: var(--text-main); }
+
+  /* group discussion: thread fills the screen, composer pinned at the bottom */
+  #modal-group-discussion .modal-box { overflow: hidden; }
+  .group-modal-body { height: auto; flex: 1; min-height: 0; }
+  .group-post-input-box { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
+
+  /* ---- toasts above the bar ------------------------------------------------ */
+  .toast-container { left: var(--m-pad); right: var(--m-pad); bottom: calc(var(--m-bar-h) + var(--m-safe) + 12px); align-items: stretch; }
+  body.m-modal-open .toast-container { bottom: 16px; }
+
+  /* ---- the cat walks just above the bar; taps pass through it, and it
+          steps aside when a sheet, thread or modal covers the screen ------- */
+  .cat-companion-wrapper { bottom: calc(var(--m-bar-h) + var(--m-safe) + 4px) !important; pointer-events: none; }
+  .cat-target-indicator { bottom: calc(var(--m-bar-h) + var(--m-safe) + 4px) !important; }
+  .cat-floating-reaction { bottom: calc(var(--m-bar-h) + var(--m-safe) + 58px) !important; }
+  body.m-cover .cat-companion-wrapper, body.m-cover .cat-target-indicator, body.m-cover .cat-floating-reaction { visibility: hidden; }
+}
+
+@media (max-width: 560px) {
+  .brand-title { font-size: 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-sheet { transform: none; opacity: 0; transition: opacity 150ms linear; }
+  .m-sheet.open { opacity: 1; }
+  .m-tab, .m-tab::before { transition: none; }
+  .tab-pane, .modal-box { animation-duration: 1ms; }
+}

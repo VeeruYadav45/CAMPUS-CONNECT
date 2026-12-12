@@ -254,8 +254,10 @@ function showLanding({ focus = true, refresh = false } = {}) {
 
 // Put keyboard focus on something visible in the app after a view switch.
 function focusAppEntry() {
-  const el = document.querySelector('.sidebar .nav-item.active') || document.querySelector('.sidebar .nav-item');
-  if (el && el.offsetParent !== null) el.focus({ preventScroll: true });
+  // Phones hide the sidebar; the bottom bar is the visible copy of the same tabs.
+  const el = [document.querySelector('.sidebar .nav-item.active'), document.querySelector('.m-tab.active'),
+    document.querySelector('.sidebar .nav-item')].find(e => e && e.offsetParent !== null);
+  if (el) el.focus({ preventScroll: true });
 }
 
 // Landing -> app, with a short fade. Loads the data the first time.
@@ -419,7 +421,7 @@ function onboardingKeydown(ev) {
 
 // Keep the app behind the step out of the tab order and the accessibility tree
 function setAppInert(on) {
-  document.querySelectorAll('#navbar, .app-layout').forEach(el => { el.inert = on; if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); });
+  document.querySelectorAll('#navbar, .app-layout, #m-tabbar').forEach(el => { el.inert = on; if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); });
 }
 
 function openOnboarding() {
@@ -1305,7 +1307,7 @@ window.openGroupDiscussion = async function (groupId) {
   if (!group) return;
 
   document.getElementById('modal-group-title').innerText = group.name;
-  document.getElementById('modal-group-subtitle').innerText = `${group.memberCount} members &bull; ${group.isProjectGroup ? 'Project Group' : 'Interest Club'}`;
+  document.getElementById('modal-group-subtitle').innerText = `${group.memberCount} members • ${group.isProjectGroup ? 'Project Group' : 'Interest Club'}`;
 
   // Member chips
   const membersBar = document.getElementById('modal-group-members-list');
@@ -1817,6 +1819,13 @@ async function markChatRead(partnerId, messages) {
 }
 
 function initChatTab() {
+  // Phones show the contact list first and open a thread only on a tap, so do not
+  // auto-open (and mark as read) a conversation the person has not looked at yet.
+  if (window.matchMedia('(max-width: 860px)').matches) {
+    State.selectedChatPartnerId = null;
+    renderChatContacts();
+    return;
+  }
   renderChatContacts();
 
   // Default to the first contact with unread messages, else the first contact
@@ -1872,7 +1881,7 @@ async function selectChatPartner(partnerId) {
   const avatarEl = document.getElementById('chat-partner-avatar');
 
   if (nameEl) nameEl.innerHTML = nameHtml(partner.name, partner.id);
-  if (subEl) subEl.innerText = `${partner.department} (Year ${partner.year}) &bull; ${partner.skills.join(', ')}`;
+  if (subEl) subEl.innerText = `${partner.department} (Year ${partner.year}) • ${partner.skills.join(', ')}`;
   if (avatarEl) avatarEl.innerHTML = avatarHtml(partner, 'sm');
 
   // Load messages

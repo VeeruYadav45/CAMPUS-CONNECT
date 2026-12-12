@@ -441,6 +441,126 @@ try:
     check("app is no longer inert after Skip", not d.execute_script("return document.getElementById('navbar').inert || document.querySelector('.app-layout').inert"))
     d.get("http://127.0.0.1:8090/"); time.sleep(4)
     check("after Skip the step is not offered again in this tab session", not d.find_element(By.ID, "modal-onboarding").is_displayed())
+
+    # ------------------------------------------------------------------ phone layout
+    # Headless Firefox cannot go narrower than ~500px, which is still <= 860px, so the phone layout applies.
+    from selenium.webdriver.common.keys import Keys as K
+    d.set_window_size(500, 900)
+    conn.execute("INSERT INTO messages (sender_id, receiver_id, content) VALUES (2, 1, 'phone: unread hello')")
+    conn.execute("INSERT INTO connection_requests (from_id, to_id) VALUES (3, 1)")
+    d.execute_script("sessionStorage.clear(); sessionStorage.setItem('geu_student_email','aditya@geu.ac.in'); sessionStorage.setItem('geu_student_id','1'); sessionStorage.setItem('cc_onb_skipped','1');")
+    d.get("http://127.0.0.1:8090/")
+    WebDriverWait(d, 30).until(lambda x: len(x.find_elements(By.CSS_SELECTOR, ".student-card")) >= 3)
+    time.sleep(2.5)
+    inject("updateMsAuthUI('Aditya Bagri', 'aditya@geu.ac.in')"); time.sleep(0.5)
+    shown = lambda sel: d.find_element(By.CSS_SELECTOR, sel).is_displayed()
+    no_hscroll = lambda: d.execute_script("return document.documentElement.scrollWidth <= window.innerWidth")
+    classes = lambda sel: d.find_element(By.CSS_SELECTOR, sel).get_attribute("class")
+    tabbar_box = lambda: d.execute_script("const r=document.getElementById('m-tabbar').getBoundingClientRect(); return [r.top, r.bottom, r.height]")
+    check("phone: bottom bar visible, sidebar and its stats box hidden", shown("#m-tabbar") and not shown(".sidebar") and not shown("#sidebar-stats-box"))
+    check("phone: bar has Feed, Students, Projects, Messages, More",
+          [b.find_element(By.CSS_SELECTOR, ".m-tab-label").text for b in d.find_elements(By.CSS_SELECTOR, "#m-tabbar .m-tab")] == ["Feed", "Students", "Projects", "Messages", "More"])
+    check("phone: every bar target is at least 44px", all(b.size["height"] >= 44 and b.size["width"] >= 44 for b in d.find_elements(By.CSS_SELECTOR, "#m-tabbar .m-tab")))
+    check("phone: top bar is compact (no C++ ENGINE, status, email chip, Sign Out, About); avatar shown",
+          not shown(".brand-badge") and not shown(".nav-status") and not shown(".ms-badge") and not shown("#btn-ms-logout") and not shown("#btn-about")
+          and shown("#btn-my-profile") and d.find_element(By.CSS_SELECTOR, "#btn-my-profile .av") is not None)
+    check("phone: Messages tab shows the unread badge", shown("#m-badge-messages") and d.find_element(By.ID, "m-badge-messages").text == "1",
+          (classes("#m-badge-messages"), d.find_element(By.ID, "m-badge-messages").text))
+    check("phone: More tab shows a dot while a connection request is waiting", shown("#m-dot-more"))
+    check("phone: Social Network Graph row in the sheet carries the requests count",
+          d.find_element(By.ID, "m-badge-requests").get_attribute("textContent") == "1" and "hidden" not in classes("#m-badge-requests"))
+
+    for tab, pane in (("feed", "tab-feed"), ("students", "tab-students"), ("projects", "tab-projects"), ("messages", "tab-messages")):
+        d.find_element(By.CSS_SELECTOR, f'#m-tabbar .m-tab[data-m-tab="{tab}"]').click(); time.sleep(1.5)
+        check(f"phone: bottom '{tab}' tab shows its pane, highlights, and the sidebar item follows",
+              d.find_element(By.ID, pane).is_displayed() and "active" in classes(f'#m-tabbar .m-tab[data-m-tab="{tab}"]')
+              and "active" in classes(f'.sidebar .nav-item[data-tab="{tab}"]')
+              and len(d.find_elements(By.CSS_SELECTOR, "#m-tabbar .m-tab.active")) == 1)
+        check(f"phone: no horizontal scroll on {tab}", no_hscroll(), d.execute_script("return [document.documentElement.scrollWidth, window.innerWidth]"))
+        d.save_screenshot(OUT + f"/phone_{tab}.png")
+        if tab == "students":
+            w = d.find_element(By.CSS_SELECTOR, ".student-card").size["width"]
+            check("phone: directory cards use the full width (single column)", w >= 500 - 2 * 16 - 20, w)
+        if tab == "messages":
+            check("phone messages: the contact list fills the screen and no thread is open",
+                  shown("#chat-partners-list") and not shown("#chat-main-area") and "are you free?" not in d.find_element(By.ID, "chat-messages-thread").text)
+            check("phone messages: opening the tab did not mark the unread chat as read",
+                  conn.execute("SELECT count(*) FROM messages WHERE content='phone: unread hello'").fetchone()[0] == 1
+                  and (conn.execute("SELECT last_read_id FROM message_reads WHERE reader_id=1 AND partner_id=2").fetchone() or [0])[0]
+                  < conn.execute("SELECT id FROM messages WHERE content='phone: unread hello'").fetchone()[0])
+            d.find_element(By.CSS_SELECTOR, ".chat-partner-item").click(); time.sleep(2.5)
+            check("phone messages: tapping a contact opens the thread full-screen with a back button",
+                  shown("#chat-main-area") and not shown("#chat-partners-list") and shown("#chat-back"))
+            comp = d.execute_script("const r=document.getElementById('chat-form').getBoundingClientRect(); return [r.top, r.bottom]")
+            bt = tabbar_box()
+            check("phone messages: the composer sits above the bottom bar, fully on screen", comp[1] <= bt[0] + 1 and comp[0] >= 0, (comp, bt))
+            check("phone messages: no horizontal scroll in the thread", no_hscroll())
+            d.save_screenshot(OUT + "/phone_thread.png")
+            d.find_element(By.ID, "chat-back").click(); time.sleep(0.8)
+            check("phone messages: back returns to the contact list", shown("#chat-partners-list") and not shown("#chat-main-area"))
+
+    # More sheet
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.8)
+    check("phone: More opens the sheet with its five items",
+          shown("#m-sheet") and d.find_element(By.ID, "m-tab-more").get_attribute("aria-expanded") == "true"
+          and [i.text.split("\n")[0] for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item")] == ["Social Network Graph", "Groups & Teams", "My profile", "About", "Sign out"])
+    check("phone: focus moves into the sheet", d.execute_script("return document.getElementById('m-sheet').contains(document.activeElement)"))
+    d.save_screenshot(OUT + "/phone_sheet.png")
+    ActionChains(d).send_keys(K.ESCAPE).perform(); time.sleep(0.8)
+    check("phone: Esc closes the sheet and returns focus to More", not shown("#m-sheet") and d.execute_script("return document.activeElement.id") == "m-tab-more")
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+    d.execute_script("document.getElementById('m-sheet-backdrop').dispatchEvent(new MouseEvent('click', {bubbles:true}))"); time.sleep(0.8)
+    check("phone: tapping the backdrop closes the sheet", not shown("#m-sheet"))
+    for label, pane in (("Social Network Graph", "tab-network"), ("Groups & Teams", "tab-groups")):
+        d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+        [i for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item") if i.text.startswith(label)][0].click(); time.sleep(2)
+        check(f"phone: sheet item '{label}' opens its pane, closes the sheet, More is highlighted",
+              d.find_element(By.ID, pane).is_displayed() and not shown("#m-sheet") and "active" in classes("#m-tab-more"))
+        check(f"phone: no horizontal scroll on {label}", no_hscroll(), d.execute_script("return [document.documentElement.scrollWidth, window.innerWidth]"))
+        d.save_screenshot(OUT + f"/phone_{pane}.png")
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '#m-tabbar .m-tab[data-m-tab="feed"]')); time.sleep(0.5)
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+    [i for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item") if i.text.startswith("Social")][0].click(); time.sleep(2)
+    gw = d.execute_script("const r=document.getElementById('graph-container').getBoundingClientRect(); const p=document.querySelector('.network-inspector-panel').getBoundingClientRect(); return [r.width, window.innerWidth, r.bottom <= p.top + 1]")
+    check("phone: network graph fits the screen width and the panels sit below it", 300 <= gw[0] <= gw[1] and gw[2], gw)
+    # full-screen modal with a visible close button
+    d.find_element(By.CSS_SELECTOR, '#m-tabbar .m-tab[data-m-tab="projects"]').click(); time.sleep(1)
+    d.find_element(By.ID, "btn-open-create-project").click(); time.sleep(0.8)
+    box = d.find_element(By.CSS_SELECTOR, "#modal-create-project .modal-box").rect
+    check("phone: a modal is a full-screen sheet with a visible 44px close button",
+          box["width"] >= d.execute_script("return document.documentElement.clientWidth") - 1 and box["height"] >= d.execute_script("return window.innerHeight") - 1
+          and d.find_element(By.CSS_SELECTOR, "#modal-create-project .modal-header .btn-close-modal").is_displayed()
+          and d.find_element(By.CSS_SELECTOR, "#modal-create-project .modal-header .btn-close-modal").size["height"] >= 44)
+    check("phone: no horizontal scroll with a modal open", no_hscroll())
+    d.save_screenshot(OUT + "/phone_modal.png")
+    d.find_element(By.CSS_SELECTOR, "#modal-create-project .modal-header .btn-close-modal").click(); time.sleep(0.5)
+    check("phone: the modal's close button closes it", not shown("#modal-create-project"))
+    # My profile / About / Sign out from the sheet
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+    [i for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item") if i.text.startswith("My profile")][0].click(); time.sleep(2)
+    check("phone: sheet 'My profile' opens my profile", d.find_element(By.ID, "tab-profile").is_displayed() and "Edit profile" in pane_text())
+    check("phone: no horizontal scroll on the profile", no_hscroll())
+    d.save_screenshot(OUT + "/phone_profile.png")
+    d.find_element(By.ID, "btn-my-profile").click(); time.sleep(1)
+    check("phone: the top-bar avatar also opens my profile", d.find_element(By.ID, "tab-profile").is_displayed())
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+    [i for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item") if i.text.startswith("About")][0].click(); time.sleep(1.5)
+    check("phone: sheet 'About' shows the starting page and hides the bar", d.find_element(By.ID, "landing").is_displayed() and not shown("#m-tabbar"))
+    d.execute_script("document.querySelector('[data-landing-action=\"primary\"]').click()"); time.sleep(1.5)
+    check("phone: back from About, the bar is back", not d.find_element(By.ID, "landing").is_displayed() and shown("#m-tabbar"))
+    d.find_element(By.ID, "m-tab-more").click(); time.sleep(0.6)
+    [i for i in d.find_elements(By.CSS_SELECTOR, "#m-sheet .m-sheet-item") if i.text.startswith("Sign out")][0].click()
+    WebDriverWait(d, 20).until(lambda x: "landing-active" in x.find_element(By.TAG_NAME, "body").get_attribute("class"))
+    time.sleep(1)
+    check("phone: sheet 'Sign out' signs out to the starting page without the bar", d.find_element(By.ID, "landing").is_displayed()
+          and not shown("#m-tabbar") and d.execute_script("return sessionStorage.length") == 0)
+    # Desktop is unchanged: wide window has the sidebar and no phone chrome
+    d.set_window_size(1440, 1000)
+    d.execute_script("sessionStorage.setItem('geu_student_email','aditya@geu.ac.in'); sessionStorage.setItem('geu_student_id','1'); sessionStorage.setItem('cc_onb_skipped','1');")
+    d.get("http://127.0.0.1:8090/")
+    WebDriverWait(d, 30).until(lambda x: len(x.find_elements(By.CSS_SELECTOR, ".student-card")) >= 3)
+    check("desktop: sidebar and top-bar status shown, no bottom bar or sheet",
+          shown(".sidebar") and shown(".nav-status") and shown(".brand-badge") and not shown("#m-tabbar") and not shown("#m-sheet"))
 finally:
     d.quit(); srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")
