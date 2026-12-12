@@ -32,7 +32,8 @@
 
 
   <link rel="stylesheet" href="style.css?v=3.2">
-  <link rel="stylesheet" href="landing.css?v=3">
+  <link rel="stylesheet" href="profile.css?v=1">
+  <link rel="stylesheet" href="landing.css?v=4">
   <link rel="stylesheet" href="landing-demos.css?v=2">
   <link rel="stylesheet" href="cat-companion.css">
 
@@ -56,6 +57,8 @@
   <noscript><p class="ld-noscript" role="alert">Campus Connect needs JavaScript. Please turn it on in your browser settings and reload this page.</p></noscript>
   <!-- ======================= Landing page (starting page) ======================= -->
   <div id="landing" class="landing" data-state="loading">
+    <div class="ld-nebula" id="ld-nebula" aria-hidden="true"></div>
+    <canvas id="ld-net" class="ld-net" aria-hidden="true"></canvas>
     <a class="skip-link" href="#landing-main">Skip to content</a>
 
     <header class="ld-bar" id="ld-bar">
@@ -79,7 +82,6 @@
     <main id="landing-main" tabindex="-1">
       <!-- Hero -->
       <section class="ld-hero" id="ld-top" aria-labelledby="hero-title">
-        <canvas id="ld-net" class="ld-net" aria-hidden="true"></canvas>
         <div class="ld-hero-inner">
           <p class="ld-kicker">For students of Graphic Era (Deemed to be University), Dehradun</p>
           <h1 id="hero-title">Find the teammate your project is missing.</h1>
@@ -111,7 +113,7 @@
         <div class="ld-split-head">
           <h2 id="why-title">Why we built it</h2>
         </div>
-        <div class="ld-split-body ld-prose">
+        <div class="ld-split-body ld-prose ld-panel">
           <p class="ld-lede">A good project needs the right mix of people, and on a big campus it is hard to know who they are.</p>
           <p>Finding teammates with the skills you need for a project, a hackathon or a competition usually means asking around in the same few circles. Someone in another department may be exactly who you need, and neither of you would ever find out.</p>
           <p>Campus Connect lets Graphic Era students find each other by skills and interests. You connect only with consent, you form teams around real projects, and you talk privately with the people you have connected with.</p>
@@ -216,7 +218,7 @@
         <div class="ld-split-head">
           <h2 id="faq-title">Questions, answered</h2>
         </div>
-        <div class="ld-split-body ld-faq">
+        <div class="ld-split-body ld-faq ld-panel">
           <details><summary>Who can join?</summary><p>Students with a Graphic Era Microsoft account ending in @geu.ac.in or @graphicera.ac.in.</p></details>
           <details><summary>How does sign-in work?</summary><p>You sign in through a Microsoft popup. The server verifies the Microsoft ID token (signature, tenant, app and expiry). Campus Connect never sees your password.</p></details>
           <details><summary>Is my email visible to others?</summary><p>No. The student directory does not show emails.</p></details>
@@ -246,7 +248,7 @@
       </section>
 
       <!-- Closing call -->
-      <section class="ld-closing" aria-labelledby="close-title">
+      <section class="ld-closing" id="ld-closing" aria-labelledby="close-title">
         <h2 id="close-title">Your next teammate is already on campus.</h2>
         <button type="button" class="ld-btn ld-btn-solid ld-btn-lg" data-landing-action="primary"><span data-cta-label>Sign in with GEU Outlook</span></button>
       </section>
@@ -382,7 +384,7 @@
           <span id="ms-user-name">Student</span>
           <span class="ms-domain-pill">@geu.ac.in</span>
         </div>
-        <button id="btn-open-edit-profile" class="btn btn-sm btn-secondary" type="button" title="Edit your skills & interests" style="margin-left:4px;">Edit Interests</button>
+        <button id="btn-my-profile" class="btn btn-sm btn-secondary my-profile-btn" type="button" title="Open your profile" style="margin-left:4px;"><span id="ms-user-avatar" class="my-profile-avatar"></span><span>My profile</span></button>
         <button id="btn-ms-logout" class="btn btn-sm btn-ghost" type="button" title="Sign out">Sign Out</button>
       </div>
     </div>
@@ -656,6 +658,8 @@
 
       <!-- ============================================== -->
 
+
+      <section class="tab-pane" id="tab-profile" aria-label="Profile"></section>
 
       <section class="tab-pane active" id="tab-students">
 
@@ -1548,38 +1552,79 @@
 
   </div>
 
-  <!-- Modal: Edit Profile & Interests -->
+  <!-- Modal: Edit profile -->
   <div class="modal-backdrop hidden" id="modal-edit-profile">
-    <div class="modal-box">
+    <div class="modal-box modal-lg ep-box" role="dialog" aria-modal="true" aria-labelledby="ep-title">
       <div class="modal-header">
         <div class="modal-title-wrap">
-          <h2 class="modal-title">Edit Your Profile & Interests</h2>
-          <p class="modal-subtitle">Update your skills, interests, and branch in Neon Cloud</p>
+          <h2 class="modal-title" id="ep-title">Edit profile</h2>
+          <p class="modal-subtitle">Your name comes from your Graphic Era account and can't be changed.</p>
         </div>
-        <button type="button" class="btn-close-modal" id="btn-close-edit-profile-modal">&times;</button>
+        <button type="button" class="btn-close-modal" id="btn-close-edit-profile-modal" aria-label="Close">&times;</button>
       </div>
-      <form id="form-edit-profile" class="modal-form">
-        <div class="form-row">
+      <form id="form-edit-profile" class="modal-form ep-form" novalidate>
+        <div class="ep-photo pf-only">
+          <div class="ep-photo-now" id="ep-photo-now"></div>
+          <div class="ep-photo-actions">
+            <div class="ep-photo-buttons">
+              <button type="button" class="btn btn-secondary btn-sm" id="ep-photo-choose">Choose photo</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="ep-photo-remove" hidden>Remove photo</button>
+            </div>
+            <p class="ep-hint" id="ep-photo-hint">JPEG, PNG or WebP. You can crop it next.</p>
+            <p class="ep-error" id="ep-photo-error" role="alert" hidden></p>
+            <input type="file" id="edit-photo-file" accept="image/*" hidden>
+          </div>
+        </div>
+        <div class="ep-crop pf-only" id="ep-crop" hidden>
+          <div class="ep-crop-stage">
+            <canvas id="ep-crop-canvas" width="240" height="240" tabindex="0" aria-label="Photo crop area. Drag, or use the arrow keys, to move the photo."></canvas>
+          </div>
+          <div class="ep-crop-side">
+            <label for="edit-photo-zoom">Zoom</label>
+            <input type="range" id="edit-photo-zoom" min="1" max="3" step="0.01" value="1">
+            <p class="ep-hint">Drag the photo to reposition it. It is saved as a 256 by 256 square.</p>
+            <button type="button" class="btn btn-ghost btn-sm" id="ep-crop-cancel">Discard new photo</button>
+          </div>
+        </div>
+        <div class="form-group pf-only">
+          <label for="edit-handle">Handle</label>
+          <div class="ep-handle-wrap"><span class="ep-at" aria-hidden="true">@</span><input type="text" id="edit-handle" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" aria-describedby="ep-handle-msg"></div>
+          <p class="ep-hint" id="ep-handle-msg" aria-live="polite">3 to 20 letters, numbers, dots or underscores.</p>
+        </div>
+        <div class="form-group pf-only">
+          <label for="edit-bio">Bio</label>
+          <textarea id="edit-bio" rows="3" maxlength="160" placeholder="What are you building or learning?" aria-describedby="ep-bio-count"></textarea>
+          <p class="ep-hint ep-count" id="ep-bio-count">0 / 160</p>
+        </div>
+        <fieldset class="form-group pf-only ep-links">
+          <legend>Links (up to 3, https only)</legend>
+          <input type="text" id="edit-link-0" inputmode="url" autocomplete="off" placeholder="https://github.com/you" aria-label="Link 1">
+          <input type="text" id="edit-link-1" inputmode="url" autocomplete="off" placeholder="https://www.linkedin.com/in/you" aria-label="Link 2">
+          <input type="text" id="edit-link-2" inputmode="url" autocomplete="off" placeholder="https://your-site.example" aria-label="Link 3">
+          <p class="ep-error" id="ep-links-error" role="alert" hidden></p>
+        </fieldset>
+        <div class="form-row ep-dept-row">
           <div class="form-group flex-1">
-            <label for="edit-department">Department / Branch</label>
+            <label for="edit-department">Department / branch</label>
             <input type="text" id="edit-department" placeholder="CSE, IT, ECE" required>
           </div>
-          <div class="form-group" style="width: 120px;">
+          <div class="form-group">
             <label for="edit-year">Year (1-4)</label>
             <input type="number" id="edit-year" min="1" max="4" value="2" required>
           </div>
         </div>
         <div class="form-group">
           <label for="edit-skills">Skills (comma-separated)</label>
-          <input type="text" id="edit-skills" placeholder="C++, Python, React, DSA, Machine Learning" required>
+          <input type="text" id="edit-skills" placeholder="C++, Python, React, DSA, Machine Learning">
         </div>
         <div class="form-group">
           <label for="edit-interests">Interests (comma-separated)</label>
-          <input type="text" id="edit-interests" placeholder="AI, Web Dev, Robotics, Open Source" required>
+          <input type="text" id="edit-interests" placeholder="AI, Web Dev, Robotics, Open Source">
         </div>
+        <p class="ep-error ep-form-error" id="ep-form-error" role="alert" hidden></p>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" id="btn-cancel-edit-profile">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save to Cloud Database</button>
+          <button type="submit" class="btn btn-primary" id="ep-save">Save changes</button>
         </div>
       </form>
     </div>
@@ -1929,9 +1974,10 @@
 
 
 
-  <script src="landing.js?v=2"></script>
+  <script src="landing.js?v=3"></script>
   <script src="landing-demos.js?v=2"></script>
-  <script src="app.js?v=3.5"></script>
+  <script src="app.js?v=3.6"></script>
+  <script src="profile.js?v=1"></script>
   <script src="cat-companion.js"></script>
 
 

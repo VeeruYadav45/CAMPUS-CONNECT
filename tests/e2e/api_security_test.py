@@ -65,13 +65,19 @@ class H(api.handler):
         raw = json.dumps(body).encode() if body is not None else b""
         self.headers = {"Content-Length": str(len(raw))}
         if tok: self.headers["Authorization"] = "Bearer " + tok
-        self.rfile = io.BytesIO(raw); self.wfile = io.BytesIO(); self.status = None
+        self.rfile = io.BytesIO(raw); self.wfile = io.BytesIO(); self.status = None; self.hdrs = {}
     def send_response(self, s): self.status = s
-    def send_header(self, *a): pass
+    def send_header(self, *a):
+        if len(a) == 2: self.hdrs[a[0]] = a[1]
     def end_headers(self): pass
 def call(m, p, b=None, tok=None):
     h = H(m, p, b, tok); getattr(h, "do_" + m)()
     return h.status, json.loads(h.wfile.getvalue())["data"]
+
+def call_raw(m, p, b=None, tok=None):
+    """Like call(), but returns (status, headers, raw body bytes): for image downloads."""
+    h = H(m, p, b, tok); getattr(h, "do_" + m)()
+    return h.status, h.hdrs, h.wfile.getvalue()
 
 results = []
 def check(name, cond, detail=""):
@@ -359,6 +365,165 @@ check("AND across words, project via title + skill (c++)", st == 200 and [p["pro
 check("no match -> empty", call("GET", "/api/search?q=zzzz", tok=ALICE)[1] == {"suggestions": [], "posts": [], "projects": []})
 check("empty query -> empty", call("GET", "/api/search?q=", tok=ALICE)[1]["posts"] == [])
 check("too-long query -> 400", call("GET", "/api/search?q=" + "a"*300, tok=ALICE)[0] == 400)
+
+print("== profiles")
+import re, struct, zlib
+def png_bytes():
+    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
+PNG = png_bytes()
+JPG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + b"\x00" * 40 + b"\xff\xd9"
+WEBP = b"RIFF" + struct.pack("<I", 26) + b"WEBPVP8 " + b"\x00" * 30
+def durl(data, mime="image/png"): return f"data:{mime};base64," + base64.b64encode(data).decode()
+HANDLE_OK = re.compile(r"^[a-z0-9._]{3,20}$")
+def handle_valid(h): return bool(h) and bool(HANDLE_OK.match(h)) and not h.startswith(".") and not h.endswith(".") and ".." not in h
+def own(tok): return call("GET", "/api/students", tok=tok)[1]
+def me_row(tok, sid): return [s for s in own(tok) if s["id"] == sid][0]
+
+# handles from names
+check("registration assigned valid handles derived from the names",
+      handle_valid(a_h := me_row(ALICE, a["id"])["handle"]) and a_h == "alice" and me_row(ALICE, b["id"])["handle"] == "bob"
+      and me_row(ALICE, c["id"])["handle"] == "carol", (a_h,))
+check("new student response carries handle/bio/links/avatarUrl", first.get("handle") == "alice" and first.get("bio") == ""
+      and first.get("links") == [] and first.get("avatarUrl") is None, first)
+check("directory rows carry handle, bio, links, avatarUrl (no photo yet -> None)",
+      all(k in s for s in own(ALICE) for k in ("handle", "bio", "links", "avatarUrl")) and all(s["avatarUrl"] is None for s in own(ALICE)), own(ALICE)[0])
+check("directory still has no emails", all("email" not in s for s in own(ALICE)))
+check("suggest_handle: dots for spaces, lowercase", api.suggest_handle("Zed Zebra") == "zed.zebra", api.suggest_handle("Zed Zebra"))
+check("suggest_handle: taken handle gets a numeric suffix", api.suggest_handle("Alice") != "alice" and handle_valid(api.suggest_handle("Alice")), api.suggest_handle("Alice"))
+check("suggest_handle: reserved word avoided", api.suggest_handle("Admin") != "admin" and handle_valid(api.suggest_handle("Admin")), api.suggest_handle("Admin"))
+check("suggest_handle: very long, short and non-latin names all fit the rules",
+      all(handle_valid(api.suggest_handle(n)) for n in ["Bartholomew Maximilian Featherstonehaugh", "A", "", "अदिति शर्मा", "  O'Neil -- Jr.  ", "!!!"]),
+      [api.suggest_handle(n) for n in ["Bartholomew Maximilian Featherstonehaugh", "A", "", "अदिति शर्मा", "  O'Neil -- Jr.  ", "!!!"]])
+check("RESERVED_HANDLES has the required words", {"admin", "administrator", "api", "about", "me", "support", "help", "campusconnect", "campus", "connect",
+      "founder", "founders", "moderator", "mod", "staff", "root", "system", "null", "undefined", "settings", "login", "logout", "u"} <= set(api.RESERVED_HANDLES))
+conn.execute("UPDATE students SET handle = NULL WHERE id = %d" % c["id"])
+api.backfill_handles()
+check("backfill gives students without a handle one", me_row(ALICE, c["id"])["handle"] == "carol", me_row(ALICE, c["id"]))
+check("unique index on handle exists", conn.execute("select count(*) from pg_indexes where indexname='students_handle_unique'").fetchone()[0] == 1)
+
+# handle changes
+P = "/api/me/profile"
+st, d = call("POST", P, {"handle": "@Alice.Dev"}, ALICE)
+check("handle '@Alice.Dev' -> 200 normalized to 'alice.dev'", st == 200 and d["handle"] == "alice.dev", (st, d))
+check("profile response is the full own profile", all(k in d for k in ("id", "name", "email", "department", "year", "skills", "interests", "handle", "bio", "links", "avatarUrl")) and d["name"] == "Alice", d)
+st, d = call("POST", P, {"handle": "bob"}, ALICE)
+check("handle taken by Bob -> 409 'that handle is taken'", st == 409 and "taken" in d["error"], (st, d))
+check("taken check is case/@ insensitive -> 409", call("POST", P, {"handle": "@BOB"}, ALICE)[0] == 409)
+check("re-saving your own handle is fine", call("POST", P, {"handle": "alice.dev"}, ALICE)[0] == 200)
+for bad_h in ["ab", "a b c", ".alice", "alice.", "al..ice", "admin", "Admin", "x" * 21, "@@alice", "", "al!ce", "ali\nce", "аlice", None, 123, ["bob"]]:
+    st, d = call("POST", P, {"handle": bad_h}, ALICE)
+    check(f"handle {bad_h!r} -> 400", st == 400, (st, d))
+st, d = call("POST", P, {"handle": "a b c"}, ALICE)
+check("space in handle gives a clear message", "space" in d["error"].lower(), d)
+check("failed attempts changed nothing", me_row(ALICE, a["id"])["handle"] == "alice.dev")
+check("handle of exactly 3 and 20 chars OK", call("POST", P, {"handle": "a" * 20}, ALICE)[0] == 200 and call("POST", P, {"handle": "a.b"}, ALICE)[0] == 200)
+call("POST", P, {"handle": "alice.dev"}, ALICE)
+check("anonymous profile update -> 401", call("POST", P, {"bio": "x"})[0] == 401)
+check("profile update without a profile -> 403", call("POST", P, {"bio": "x"}, NOPROFILE)[0] == 403)
+
+# bio
+st, d = call("POST", P, {"bio": "b" * 160}, ALICE)
+check("bio of 160 chars -> 200; handle untouched (only given fields change)", st == 200 and len(d["bio"]) == 160 and d["handle"] == "alice.dev", (st, d))
+check("bio of 161 chars -> 400", call("POST", P, {"bio": "b" * 161}, ALICE)[0] == 400)
+check("bio too long changed nothing", me_row(ALICE, a["id"])["bio"] == "b" * 160)
+st, d = call("POST", P, {"bio": "  CSE AI/ML, 2nd year <b>x</b>  "}, ALICE)
+check("bio is trimmed and stored as text", st == 200 and d["bio"] == "CSE AI/ML, 2nd year <b>x</b>", d)
+check("bio null clears it", call("POST", P, {"bio": None}, ALICE)[1]["bio"] == "")
+check("empty body changes nothing", call("POST", P, {}, ALICE)[1]["handle"] == "alice.dev")
+check("bio of non-string -> 400", call("POST", P, {"bio": ["x"]}, ALICE)[0] == 400)
+
+# links
+st, d = call("POST", P, {"links": ["https://github.com/alice"]}, ALICE)
+check("https link saved", st == 200 and d["links"] == ["https://github.com/alice"] and d["handle"] == "alice.dev", (st, d))
+for bad_l in [["javascript:alert(1)"], ["http://x.com"], ["data:text/html,x"], ["HTTP://x.com"], ["ftp://x.com"], ["//x.com"], ["https://"],
+              ["https://a.com/x y"], ["https://a.com/x\ny"], ["https://a.com/\tx"], ["https://x.com/" + "a" * 190],
+              ["https://a.com"] * 4, "https://a.com", [123], [["https://a.com"]], ["https://a.com", "javascript:1"]]:
+    st, d = call("POST", P, {"links": bad_l}, ALICE)
+    check(f"links {str(bad_l)[:40]!r} -> 400", st == 400, (st, d))
+check("link of exactly 200 chars OK", call("POST", P, {"links": ["https://x.com/" + "a" * 186]}, ALICE)[0] == 200)
+check("3 links OK and kept in order", call("POST", P, {"links": ["https://a.com", "https://b.com", "https://c.com"]}, ALICE)[1]["links"] == ["https://a.com", "https://b.com", "https://c.com"])
+check("rejected links changed nothing", me_row(ALICE, a["id"])["links"] == ["https://a.com", "https://b.com", "https://c.com"])
+check("links: blanks dropped, [] clears", call("POST", P, {"links": ["", "  "]}, ALICE)[1]["links"] == [] and call("POST", P, {"links": []}, ALICE)[0] == 200)
+st, d = call("POST", P, {"links": ["https://it's.com/\"q\"\\x"]}, ALICE)
+check("quotes/backslashes in a link survive intact (parameterized)", st == 200 and d["links"] == ["https://it's.com/\"q\"\\x"], (st, d))
+call("POST", P, {"links": []}, ALICE)
+st, d = call("POST", P, {"handle": "bob; DROP TABLE students;--"}, ALICE)
+check("SQL in handle is just an invalid handle", st == 400 and conn.execute("select count(*) from students").fetchone()[0] >= 3)
+
+# avatars
+AV = "/api/me/avatar"
+AVURL = re.compile(r"^/api/avatars/[0-9a-f]{32}$")
+check("anonymous avatar upload -> 401", call("POST", AV, {"image": durl(PNG)})[0] == 401)
+urls = {}
+for nm, data, mime in [("PNG", PNG, "image/png"), ("JPEG", JPG, "image/jpeg"), ("WebP", WEBP, "image/webp")]:
+    st, d = call("POST", AV, {"image": durl(data, mime)}, ALICE)
+    ok = st == 200 and AVURL.match(d.get("avatarUrl") or "")
+    check(f"{nm} upload -> 200 with a /api/avatars/<32 hex> url", ok, (st, d))
+    if not ok: continue
+    gst, hd, raw = call_raw("GET", d["avatarUrl"])
+    check(f"{nm}: anonymous GET -> 200, Content-Type {mime}, nosniff, cache header, same bytes",
+          gst == 200 and hd.get("Content-Type") == mime and hd.get("X-Content-Type-Options") == "nosniff"
+          and hd.get("Cache-Control") == "public, max-age=86400, s-maxage=86400" and raw == data, (gst, hd, raw[:20]))
+    if urls: check(f"{nm}: new upload -> new key, old key now 404", d["avatarUrl"] != urls["last"] and call_raw("GET", urls["last"])[0] == 404)
+    urls["last"] = d["avatarUrl"]
+check("directory shows the avatarUrl; other rows None", me_row(BOB, a["id"])["avatarUrl"] == urls["last"] and me_row(BOB, b["id"])["avatarUrl"] is None)
+check("profile response shows the avatarUrl", call("POST", P, {}, ALICE)[1]["avatarUrl"] == urls["last"])
+check("one avatar row per student", conn.execute("select count(*) from student_avatars where student_id=%d" % a["id"]).fetchone()[0] == 1)
+check("claimed type is ignored: PNG bytes labelled jpeg are stored as png", call_raw("GET", call("POST", AV, {"image": durl(PNG, "image/jpeg")}, ALICE)[1]["avatarUrl"])[1].get("Content-Type") == "image/png")
+before = urls["last"] = me_row(ALICE, a["id"])["avatarUrl"]
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+too_big = PNG + b"\x00" * (150 * 1024 - len(PNG) + 1)
+exact = PNG + b"\x00" * (150 * 1024 - len(PNG))
+for nm, img in [("SVG bytes (claimed png)", durl(SVG, "image/png")), ("SVG data URL", durl(SVG, "image/svg+xml")), ("HTML bytes", durl(b"<html><script>1</script></html>", "image/png")),
+                ("random bytes", durl(os.urandom(500), "image/jpeg")), ("PDF renamed", durl(b"%PDF-1.4 hi", "image/jpeg")), ("HEIC-like", durl(b"\x00\x00\x00\x18ftypheic" + b"\x00" * 30, "image/jpeg")),
+                ("GIF", durl(b"GIF89a" + b"\x00" * 30, "image/png")), ("RIFF but not WEBP", durl(b"RIFF\x00\x00\x00\x00WAVEfmt " + b"\x00" * 20, "image/webp")),
+                ("empty image", durl(b"", "image/png")), ("150KB + 1 byte", durl(too_big)), ("10 MB", durl(b"\xff\xd8\xff" + b"\x00" * (10 * 1024 * 1024), "image/jpeg")),
+                ("not a data URL", "https://x.com/a.png"), ("bad base64", "data:image/png;base64,!!!notbase64!!!"), ("number", 5), ("missing", None), ("list", [PNG.hex()])]:
+    st, d = call("POST", AV, {"image": img}, ALICE)
+    check(f"avatar upload refused (400): {nm}", st == 400, (st, str(d)[:100]))
+check("no body image -> 400", call("POST", AV, {}, ALICE)[0] == 400)
+check("refused uploads left the old photo alone", me_row(ALICE, a["id"])["avatarUrl"] == before and call_raw("GET", before)[0] == 200)
+check("exactly 150 KB is accepted", call("POST", AV, {"image": durl(exact)}, ALICE)[0] == 200)
+for k in ["../x", "ZZ" * 16, "abc", "a" * 31, "a" * 33, "A" * 32, "0" * 32, "..%2f..%2fetc", "a" * 31 + "/"]:
+    check(f"avatar key {k!r} -> 404", call_raw("GET", "/api/avatars/" + k)[0] == 404, call_raw("GET", "/api/avatars/" + k)[0])
+check("avatar GET works with a trailing slash/query string", call_raw("GET", me_row(ALICE, a["id"])["avatarUrl"] + "/")[0] == 200)
+check("avatar 404 is JSON, not an image", call_raw("GET", "/api/avatars/" + "0" * 32)[2].startswith(b"{"))
+check("other GETs still 401 anonymously (directory)", call("GET", "/api/students")[0] == 401)
+
+# deleting photos
+call("POST", AV, {"image": durl(PNG)}, BOB)
+bob_url = me_row(BOB, b["id"])["avatarUrl"]
+check("anonymous delete own photo -> 401", call("POST", AV + "/delete", {})[0] == 401)
+check("anonymous delete of someone's photo -> 401", call("POST", f"/api/students/{b['id']}/avatar/delete", {})[0] == 401)
+check("non-founder deleting someone else's photo -> 403", call("POST", f"/api/students/{b['id']}/avatar/delete", {}, ALICE)[0] == 403 and call_raw("GET", bob_url)[0] == 200)
+st, d = call("POST", f"/api/students/{b['id']}/avatar/delete", {}, CAROL)
+check("founder deleting someone else's photo -> 200 avatarUrl null, old url 404", st == 200 and d == {"avatarUrl": None} and call_raw("GET", bob_url)[0] == 404, (st, d))
+check("founder: unknown student -> 404", call("POST", "/api/students/99999/avatar/delete", {}, CAROL)[0] == 404)
+check("non-founder: unknown student -> 403", call("POST", "/api/students/99999/avatar/delete", {}, ALICE)[0] == 403)
+check("bad student id -> 400", call("POST", "/api/students/abc/avatar/delete", {}, CAROL)[0] == 400)
+old_url = me_row(ALICE, a["id"])["avatarUrl"]
+st, d = call("POST", AV + "/delete", {}, ALICE)
+check("delete own photo -> avatarUrl null; old url 404; directory None", st == 200 and d == {"avatarUrl": None} and call_raw("GET", old_url)[0] == 404 and me_row(ALICE, a["id"])["avatarUrl"] is None, (st, d))
+check("deleting when there is no photo is fine", call("POST", AV + "/delete", {}, ALICE)[0] == 200)
+call("POST", AV, {"image": durl(PNG)}, ALICE)
+st, d = call("POST", f"/api/students/{a['id']}/avatar/delete", {}, ALICE)
+check("self-delete through the student route -> 200", st == 200 and d == {"avatarUrl": None}, (st, d))
+check("existing edit/delete routes unaffected by the new routes", call("POST", "/api/posts/999999/delete", {}, ALICE)[0] == 404)
+GONE = token("gone@geu.ac.in", "Gone")
+gone_id = call("POST", "/api/students", {}, GONE)[1]["id"]
+call("POST", AV, {"image": durl(PNG)}, GONE)
+check("setup: Gone has a photo row", conn.execute("select count(*) from student_avatars where student_id=%d" % gone_id).fetchone()[0] == 1)
+conn.execute("DELETE FROM students WHERE id = %d" % gone_id)
+check("deleting a student cascades to their avatar row", conn.execute("select count(*) from student_avatars where student_id not in (select id from students)").fetchone()[0] == 0)
+
+# other routes return the new fields too / existing update keeps them
+st, d = call("POST", f"/api/students/{a['id']}/update", {"department": "CSE", "skills": ["Go"], "interests": [], "year": 2}, ALICE)
+check("existing /update still works and keeps handle", st == 200 and d.get("handle") == "alice.dev", (st, d))
+st, d = call("POST", "/api/students", {}, ALICE)
+check("sign-in response of an existing student has the profile fields", d.get("handle") == "alice.dev" and d.get("isNew") is False and "avatarUrl" in d and "links" in d, d)
+
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

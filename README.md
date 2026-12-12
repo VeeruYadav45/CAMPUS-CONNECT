@@ -17,6 +17,7 @@ Semester 3 PBL project (Data Structures + OOP), Dept. of CSE.
 | Project calls and Top-K teammates | Jaccard score plus a bounded min-heap, O(N log k); turn a project call into a team in one click |
 | Groups, group discussions, feed | Create, join and leave groups; members-only group posts |
 | Direct messages | Private, readable only by the two participants |
+| Personal profiles | Unique @handle, bio, up to 3 https links and an uploaded photo per student, with a profile page others can open. Photos (JPEG/PNG/WebP, 150 KB at most, checked by magic bytes) are stored in Postgres and served at an unguessable per-upload URL; founders can remove any photo |
 | Sign-in | Microsoft (MSAL) in the browser; the server verifies the ID token (RS256, tenant, audience, expiry). The public site is members-only: apart from the starting page's aggregate counts (`GET /api/stats`), everything needs a sign-in |
 
 ## Architecture

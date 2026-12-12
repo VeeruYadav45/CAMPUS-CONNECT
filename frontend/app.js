@@ -105,11 +105,15 @@ function amFounder() {
   return !!(me && isFounderId(me));
 }
 // Escaped name; founders get the gold crown style everywhere
-function nameHtml(name, id) {
+// (link: false for names that sit inside another click target)
+function nameHtml(name, id, { link = true } = {}) {
   const safe = escapeHtml(name);
-  return isFounderId(id)
+  const inner = isFounderId(id)
     ? `<span class="founder-name" title="Founder of Campus Connect">👑 ${safe}</span>`
     : safe;
+  return link && id != null && typeof profileHref === 'function'
+    ? `<a class="profile-link" href="${escapeHtml(profileHref(id))}">${inner}</a>`
+    : inner;
 }
 function avatarClass(id) {
   return isFounderId(id) ? ' founder-avatar' : '';
@@ -211,6 +215,7 @@ async function bootEntry() {
       statsPromise.then(applySiteStats);          // only matters if they open the starting page later
       document.body.classList.remove('ld-boot');
       await loadAppData();
+      window.CCProfile?.route();
       maybeOfferProfile();
     } else {
       // Don't leave a blank page while a cold server wakes up: after a short
@@ -276,7 +281,8 @@ async function enterApp() {
         document.getElementById('tab-messages')?.classList.contains('active')) {
       initChatTab();
     }
-    focusAppEntry();
+    window.CCProfile?.route();
+    if (!window.CCProfile?.isOpen()) focusAppEntry();
     maybeOfferProfile();
   } finally {
     Entry.busy = false;
@@ -512,7 +518,7 @@ function setActiveStudent(id) {
   if (current) {
     const avatar = document.getElementById('feed-creator-avatar');
     const nameEl = document.getElementById('feed-creator-name');
-    if (avatar) avatar.innerText = current.name.charAt(0);
+    if (avatar) avatar.innerHTML = avatarHtml(current, 'sm');
     if (nameEl) nameEl.innerText = `${current.name} (${current.department})`;
   }
   if (document.getElementById('tab-messages')?.classList.contains('active')) {
@@ -557,6 +563,7 @@ async function refreshAllData() {
       State.activeStudentId = signedInStudentId() || State.students[0].id;
     }
     setActiveStudent(State.activeStudentId || (State.students[0] ? State.students[0].id : null));
+    window.CCProfile?.afterData();
 
     const statusDot = document.getElementById('server-status-dot');
     const statusText = document.getElementById('server-status-text');
@@ -647,7 +654,7 @@ async function renderStudentsGrid() {
     return `
       <div class="student-card ${isActive ? 'active-card' : ''}">
         <div class="student-card-header">
-          <div class="student-avatar${avatarClass(s.id)}">${escapeHtml(s.name.charAt(0))}</div>
+          ${avatarLinkHtml(s, 'md')}
           <div class="student-info">
             <div class="student-name">${nameHtml(s.name, s.id)} ${isActive ? '<span class="badge-pill">You</span>' : ''}</div>
             <div class="student-meta">${escapeHtml(s.department)} &bull; Year ${s.year} &bull; ID: #${s.id}</div>
@@ -771,7 +778,7 @@ async function loadTeamInvites() {
       <div class="friend-item-row pymk-row">
         <div class="pymk-info">
           <span><strong>${escapeHtml(i.group.name)}</strong> ${i.group.isProjectGroup ? '(project team)' : ''}</span>
-          <span class="pymk-via">invited by ${escapeHtml(i.invitedBy.name || 'the admin')}</span>
+          <span class="pymk-via">invited by ${i.invitedBy.id != null ? nameHtml(i.invitedBy.name || 'the admin', i.invitedBy.id) : escapeHtml(i.invitedBy.name || 'the admin')}</span>
         </div>
         <span class="post-actions">
           <button class="btn btn-primary btn-sm" onclick="answerInvite(${i.id}, 'accept')">Accept</button>
@@ -831,7 +838,7 @@ function renderRequestsPanel() {
     incoming.map(r => `
       <div class="friend-item-row pymk-row">
         <div class="pymk-info">
-          <span><strong>${escapeHtml(r.student.name)}</strong> (${escapeHtml(r.student.department)})</span>
+          <span class="person-line">${avatarLinkHtml(r.student, 'sm')}<span><strong>${nameHtml(r.student.name, r.student.id)}</strong> (${escapeHtml(r.student.department)})</span></span>
           <span class="pymk-via">wants to connect</span>
         </div>
         <span class="post-actions">
@@ -842,7 +849,7 @@ function renderRequestsPanel() {
     outgoing.map(r => `
       <div class="friend-item-row pymk-row">
         <div class="pymk-info">
-          <span><strong>${escapeHtml(r.student.name)}</strong> (${escapeHtml(r.student.department)})</span>
+          <span class="person-line">${avatarLinkHtml(r.student, 'sm')}<span><strong>${nameHtml(r.student.name, r.student.id)}</strong> (${escapeHtml(r.student.department)})</span></span>
           <span class="pymk-via">request sent, waiting</span>
         </div>
         <button class="post-action-btn" onclick="answerRequest(${r.id}, 'cancel')">Cancel</button>
@@ -978,7 +985,7 @@ async function updateMutualsPanel() {
       const mine = signedInStudentId() && State.activeStudentId === signedInStudentId();
       activeFriendsContainer.innerHTML = friends.map(f => `
         <div class="friend-item-row">
-          <span>#${f.id} <strong>${nameHtml(f.name, f.id)}</strong> (${escapeHtml(f.department)})</span>
+          <span class="person-line">${avatarLinkHtml(f, 'sm')}<span>#${f.id} <strong>${nameHtml(f.name, f.id)}</strong> (${escapeHtml(f.department)})</span></span>
           ${mine ? `<button class="post-action-btn danger" onclick='removeConnection(${f.id}, ${JSON.stringify(escapeHtml(f.name))})'>Remove</button>`
                  : `<span class="badge-pill">Direct</span>`}
         </div>
@@ -1012,7 +1019,7 @@ async function renderPeopleYouMayKnow() {
       return `
         <div class="friend-item-row pymk-row">
           <div class="pymk-info">
-            <span>#${s.id} <strong>${nameHtml(s.name, s.id)}</strong> (${escapeHtml(s.department)})</span>
+            <span class="person-line">${avatarLinkHtml(s, 'sm')}<span>#${s.id} <strong>${nameHtml(s.name, s.id)}</strong> (${escapeHtml(s.department)})</span></span>
             <span class="pymk-via" title="${label}: ${names.join(', ')}">${label} &middot; via ${via}</span>
           </div>
           ${connectButtonHtml(s.id)}
@@ -1111,7 +1118,7 @@ window.selectProjectPost = async function (projectId) {
       <div>
         <div class="project-title-large">${escapeHtml(project.projectTitle || 'Project #' + project.id)}</div>
         <div class="text-muted small mt-2">
-          Posted by <strong>${nameHtml(author ? author.name : (project.authorName || 'Student #' + aId), aId)}</strong> &bull;
+          Posted by ${avatarHtml(author || aId, 'xs')} <strong>${nameHtml(author ? author.name : (project.authorName || 'Student #' + aId), aId)}</strong> &bull;
           Needed Team Size: <strong>${project.teamSizeNeeded || 3}</strong>
         </div>
       </div>
@@ -1156,7 +1163,7 @@ window.selectProjectPost = async function (projectId) {
         return `
             <div class="candidate-card selected-for-team" id="candidate-card-${sId}" data-id="${sId}">
               <div class="candidate-rank-badge">Rank #${idx + 1}</div>
-              <div class="student-name">${nameHtml(sName, sId)}</div>
+              <div class="student-name person-line">${avatarLinkHtml(studentObj.id != null ? studentObj : sId, 'sm')}${nameHtml(sName, sId)}</div>
               <div class="student-meta">${escapeHtml(sDept)} &bull; Year ${escapeHtml(sYear)}</div>
               
               <div>
@@ -1304,7 +1311,7 @@ window.openGroupDiscussion = async function (groupId) {
   const membersBar = document.getElementById('modal-group-members-list');
   const memberStudents = State.students.filter(s => (group.memberIds || []).includes(s.id));
   membersBar.innerHTML = memberStudents.map(m => `
-    <span class="tag-badge" style="background:rgba(255,255,255,0.08);">#${m.id} ${escapeHtml(m.name)}</span>
+    <span class="tag-badge member-chip" style="background:rgba(255,255,255,0.08);">${avatarHtml(m, 'xs')}#${m.id} ${nameHtml(m.name, m.id)}</span>
   `).join('');
 
   await refreshGroupPosts(groupId);
@@ -1330,7 +1337,7 @@ async function refreshGroupPosts(groupId) {
       return `
         <div class="feed-post-card" style="padding:0.85rem;">
           <div class="post-header">
-            <div class="user-avatar-sm${avatarClass(p.studentId)}" style="width:26px; height:26px; font-size:0.75rem;">${escapeHtml(author ? author.name.charAt(0) : 'U')}</div>
+            ${avatarLinkHtml(author || p.studentId, 'sm')}
             <span class="post-author">${nameHtml(author ? author.name : (p.authorName || 'Student #' + p.studentId), p.studentId)}</span>
             <span class="post-timestamp">${escapeHtml(p.timestamp || '')}</span>
             ${(mine || iAmAdmin) ? `<span class="post-actions">
@@ -1363,7 +1370,7 @@ function renderFeedTimeline() {
     return `
       <div class="feed-post-card">
         <div class="post-header">
-          <div class="user-avatar-sm${avatarClass(authorId)}">${escapeHtml(authorName.charAt(0) || 'U')}</div>
+          ${avatarLinkHtml(author || authorId, 'sm')}
           <div>
             <div class="post-author">${nameHtml(authorName, authorId)}</div>
             <div class="post-timestamp">${escapeHtml(p.timestamp || '')}</div>
@@ -1557,28 +1564,6 @@ function setupModals() {
   document.getElementById('btn-open-create-group')?.addEventListener('click', () => {
     document.getElementById('modal-create-group').classList.remove('hidden');
   });
-
-  // Edit Profile / Interests Modal Triggers
-  document.getElementById('btn-open-edit-profile')?.addEventListener('click', () => {
-    const cur = State.students.find(s => s.id === State.activeStudentId);
-    if (!cur) {
-      showToast("Select a student first or sign in.", "warning");
-      return;
-    }
-    document.getElementById('edit-department').value = cur.department || 'CSE';
-    document.getElementById('edit-year').value = cur.year || 2;
-    document.getElementById('edit-skills').value = (cur.skills || []).join(', ');
-    document.getElementById('edit-interests').value = (cur.interests || []).join(', ');
-    document.getElementById('modal-edit-profile').classList.remove('hidden');
-  });
-
-  document.getElementById('btn-close-edit-profile-modal')?.addEventListener('click', () => {
-    document.getElementById('modal-edit-profile').classList.add('hidden');
-  });
-
-  document.getElementById('btn-cancel-edit-profile')?.addEventListener('click', () => {
-    document.getElementById('modal-edit-profile').classList.add('hidden');
-  });
 }
 
 function setupEventListeners() {
@@ -1645,31 +1630,6 @@ function setupEventListeners() {
       await refreshAllData();
       setActiveStudent(newStudent.id);
     } catch (err) { }
-  });
-
-  // Form: Edit Profile & Interests
-  document.getElementById('form-edit-profile')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!State.activeStudentId) return;
-
-    const dept = document.getElementById('edit-department').value.trim();
-    const year = parseInt(document.getElementById('edit-year').value) || 2;
-    const skills = document.getElementById('edit-skills').value.split(',').map(s => s.trim()).filter(Boolean);
-    const interests = document.getElementById('edit-interests').value.split(',').map(i => i.trim()).filter(Boolean);
-
-    try {
-      await API.post(`/api/students/${State.activeStudentId}/update`, {
-        department: dept,
-        year: year,
-        skills: skills,
-        interests: interests
-      });
-      document.getElementById('modal-edit-profile').classList.add('hidden');
-      showToast('Profile and interests updated in Neon Cloud!', 'success');
-      await refreshAllData();
-    } catch (err) {
-      showToast('Failed to update profile: ' + (err.message || err), 'error');
-    }
   });
 
   // Form: Add Connection
@@ -1885,9 +1845,9 @@ function renderChatContacts() {
   container.innerHTML = contacts.map(c => `
     <div class="chat-partner-item ${c.id === State.selectedChatPartnerId ? 'active' : ''}" 
          onclick="selectChatPartner(${c.id})">
-      <div class="avatar">${escapeHtml(c.name.charAt(0))}</div>
+      ${avatarHtml(c, 'md')}
       <div class="details">
-        <div class="name">${nameHtml(c.name, c.id)}</div>
+        <div class="name">${nameHtml(c.name, c.id, { link: false })}</div>
         <div class="dept">${escapeHtml(c.department)} &bull; Year ${c.year}</div>
       </div>
       ${unreadBadge(State.unread.byPartner[c.id] || 0)}
@@ -1911,9 +1871,9 @@ async function selectChatPartner(partnerId) {
   const subEl = document.getElementById('chat-partner-sub');
   const avatarEl = document.getElementById('chat-partner-avatar');
 
-  if (nameEl) nameEl.innerText = partner.name;
+  if (nameEl) nameEl.innerHTML = nameHtml(partner.name, partner.id);
   if (subEl) subEl.innerText = `${partner.department} (Year ${partner.year}) &bull; ${partner.skills.join(', ')}`;
-  if (avatarEl) avatarEl.innerText = partner.name.charAt(0);
+  if (avatarEl) avatarEl.innerHTML = avatarHtml(partner, 'sm');
 
   // Load messages
   await loadConversation();

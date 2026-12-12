@@ -4,7 +4,10 @@ import hashlib
 import heapq
 import hmac
 import json
+import re
+import secrets
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import ssl
@@ -332,6 +335,149 @@ def path_id(path, segment):
     except (ValueError, IndexError):
         raise BadRequest(f"missing {segment} id")
 
+# ---------------------------------------------------------------------------
+# Personal profiles: @handle, bio, links, profile photo
+# ---------------------------------------------------------------------------
+RESERVED_HANDLES = frozenset({
+    "admin", "administrator", "api", "about", "me", "support", "help", "campusconnect", "campus", "connect",
+    "founder", "founders", "moderator", "mod", "staff", "root", "system", "null", "undefined", "settings",
+    "login", "logout", "u",
+})
+HANDLE_RE = re.compile(r"[a-z0-9._]{3,20}")
+BIO_MAX = 160
+LINKS_MAX = 3
+LINK_MAX_LEN = 200
+AVATAR_MAX_BYTES = 150 * 1024
+AVATAR_KEY_RE = re.compile(r"[0-9a-f]{32}")
+AVATAR_DATA_URL_RE = re.compile(r"data:image/(?:webp|jpeg|png);base64,([A-Za-z0-9+/=]+)")
+
+# One student as the frontend sees it (email is dropped for the public directory)
+PROFILE_COLS = ("s.id, s.name, s.email, s.department, s.year, s.skills, s.interests, s.handle, s.bio, s.links, "
+                "CASE WHEN a.key IS NULL THEN NULL ELSE '/api/avatars/' || a.key::text END AS \"avatarUrl\"")
+PROFILE_FROM = "FROM students s LEFT JOIN student_avatars a ON a.student_id = s.id"
+
+def validate_handle(raw):
+    """Normalize and check a handle: one leading '@' is dropped, lowercase, 3-20 chars of a-z 0-9 . _ ,
+    no leading/trailing dot, no '..', not reserved. Raises BadRequest with a message the user can act on."""
+    if not isinstance(raw, str):
+        raise BadRequest("handle must be text")
+    handle = raw.strip()
+    if handle.startswith("@"):
+        handle = handle[1:]
+    handle = handle.lower()
+    if re.search(r"\s", handle):
+        raise BadRequest("handle cannot contain spaces (use letters, numbers, dots or underscores)")
+    if len(handle) < 3 or len(handle) > 20:
+        raise BadRequest("handle must be 3 to 20 characters")
+    if not HANDLE_RE.fullmatch(handle):
+        raise BadRequest("handle can only use letters, numbers, dots and underscores")
+    if handle.startswith(".") or handle.endswith("."):
+        raise BadRequest("handle cannot start or end with a dot")
+    if ".." in handle:
+        raise BadRequest("handle cannot contain two dots in a row")
+    if handle in RESERVED_HANDLES:
+        raise BadRequest("that handle is reserved, please pick another")
+    return handle
+
+def is_handle_conflict(error):
+    return "students_handle_unique" in str(error)
+
+def suggest_handle(name):
+    """A free handle derived from a display name ("Aditya Bagri" -> "aditya.bagri"). Always satisfies
+    validate_handle; a taken or reserved name gets a numeric suffix (aditya.bagri2, ...)."""
+    text = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[^a-z0-9]+", ".", text).strip(".")
+    if len(text) < 3:
+        text += "user"
+    base = text[:20].strip(".")
+    n = 1
+    while True:
+        suffix = "" if n == 1 else str(n)
+        candidate = base[:20 - len(suffix)].strip(".") + suffix
+        if (HANDLE_RE.fullmatch(candidate) and candidate not in RESERVED_HANDLES
+                and not query_neon("SELECT 1 FROM students WHERE handle = $1::text;", [candidate]).get("rows")):
+            return candidate
+        n += 1
+
+def backfill_handles():
+    """Give every student that has no handle yet one (a no-op once everyone has one)."""
+    rows = query_neon("SELECT id, name FROM students WHERE handle IS NULL ORDER BY id;").get("rows", [])
+    for row in rows:
+        for _ in range(5):
+            try:
+                query_neon("UPDATE students SET handle = $1::text WHERE id = $2::int AND handle IS NULL;",
+                           [suggest_handle(row["name"]), row["id"]])
+                break
+            except Exception as e:
+                if not is_handle_conflict(e):
+                    raise
+
+def validate_links(value):
+    """Up to 3 https links, each at most 200 chars with no whitespace; blanks are dropped."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise BadRequest("'links' must be a list")
+    links = []
+    for item in value:
+        if not isinstance(item, str):
+            raise BadRequest("each link must be text")
+        link = item.strip()
+        if not link:
+            continue
+        if len(link) > LINK_MAX_LEN:
+            raise BadRequest(f"each link must be at most {LINK_MAX_LEN} characters")
+        if re.search(r"\s", link):
+            raise BadRequest("links cannot contain spaces")
+        if not link.startswith("https://") or len(link) == len("https://"):
+            raise BadRequest("links must start with https://")
+        links.append(link)
+    if len(links) > LINKS_MAX:
+        raise BadRequest(f"you can add at most {LINKS_MAX} links")
+    return links
+
+def detect_image_mime(data):
+    """JPEG / PNG / WebP by magic bytes only (never trust the claimed type); anything else -> None."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+def parse_avatar_data_url(value):
+    """-> (bytes, mime) from "data:image/...;base64,...", or raise BadRequest."""
+    if not isinstance(value, str):
+        raise BadRequest("'image' must be a data:image/webp, jpeg or png base64 string")
+    match = AVATAR_DATA_URL_RE.fullmatch(value)
+    if not match:
+        raise BadRequest("photo must be a JPEG, PNG or WebP image")
+    b64 = match.group(1)
+    if len(b64) > AVATAR_MAX_BYTES * 4 // 3 + 8:
+        raise BadRequest("photo is too big (150 KB at most)")
+    try:
+        data = base64.b64decode(b64, validate=True)
+    except ValueError:
+        raise BadRequest("photo is not valid base64")
+    if len(data) > AVATAR_MAX_BYTES:
+        raise BadRequest("photo is too big (150 KB at most)")
+    mime = detect_image_mime(data)
+    if mime is None:
+        raise BadRequest("photo must be a JPEG, PNG or WebP image")
+    return data, mime
+
+def profile_row(student_id, with_email=True):
+    rows = query_neon(f"SELECT {PROFILE_COLS} {PROFILE_FROM} WHERE s.id = $1::int;", [student_id]).get("rows", [])
+    if not rows:
+        return None
+    if not with_email:
+        rows[0].pop("email", None)
+    return rows[0]
+
+def remove_avatar(student_id):
+    query_neon("DELETE FROM student_avatars WHERE student_id = $1::int;", [student_id])
+
 # Ensure tables exist — run each statement separately (Neon HTTP API is single-statement only)
 SCHEMA_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS project_posts (
@@ -401,12 +547,29 @@ SCHEMA_STATEMENTS = [
         last_read_id INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (reader_id, partner_id)
     )""",
+    # Personal profiles: unique @handle, bio, up to 3 links; photos live in their own table
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS handle VARCHAR(20)",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS bio VARCHAR(160) NOT NULL DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS links TEXT[] NOT NULL DEFAULT '{}'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS students_handle_unique ON students (handle)",
+    # key = unguessable public URL part, changes on every upload (so caches never show an old photo)
+    """CREATE TABLE IF NOT EXISTS student_avatars (
+        student_id INTEGER PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+        key CHAR(32) NOT NULL UNIQUE,
+        mime VARCHAR(20) NOT NULL,
+        data BYTEA NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
 ]
 for _stmt in SCHEMA_STATEMENTS:
     try:
         query_neon(_stmt)
     except Exception:
         pass
+try:
+    backfill_handles()
+except Exception:
+    pass
 
 class handler(BaseHTTPRequestHandler):
     def send_json(self, data, status=200, headers=None):
@@ -473,6 +636,33 @@ class handler(BaseHTTPRequestHandler):
             except Exception:
                 # anonymous visitors never see database error details
                 self.send_json({"error": "stats unavailable"}, 503)
+            return
+
+        # Public profile photos: an <img> cannot send the sign-in token, so these are served
+        # at an unguessable per-upload key (32 hex chars) instead of behind the members-only gate.
+        if '/api/avatars/' in path:
+            key = path.rsplit('/', 1)[-1]
+            if not AVATAR_KEY_RE.fullmatch(key):
+                self.send_json({"error": "Photo not found"}, 404)
+                return
+            try:
+                rows = query_neon("SELECT mime, encode(data, 'base64') AS data FROM student_avatars WHERE key = $1::text;", [key]).get("rows", [])
+            except Exception:
+                self.send_json({"error": "photo unavailable"}, 503)
+                return
+            if not rows:
+                self.send_json({"error": "Photo not found"}, 404)
+                return
+            body = base64.b64decode(rows[0]["data"])
+            self.send_response(200)
+            self.send_header('Content-Type', rows[0]["mime"])
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'public, max-age=86400, s-maxage=86400')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', "default-src 'none'; sandbox")
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         # Members-only: every other read needs a signed-in student with a profile
@@ -573,8 +763,10 @@ class handler(BaseHTTPRequestHandler):
         # 1. GET /api/students  — public directory (no emails: privacy-first)
         if path.endswith('/api/students') or path.endswith('/students'):
             try:
-                res = query_neon("SELECT s.id, s.name, s.department, s.year, s.skills, s.interests, r.role "
-                                 "FROM students s LEFT JOIN site_roles r ON r.student_id = s.id ORDER BY s.id;")
+                res = query_neon("SELECT s.id, s.name, s.department, s.year, s.skills, s.interests, r.role, s.handle, s.bio, s.links, "
+                                 "CASE WHEN a.key IS NULL THEN NULL ELSE '/api/avatars/' || a.key::text END AS \"avatarUrl\" "
+                                 "FROM students s LEFT JOIN site_roles r ON r.student_id = s.id "
+                                 "LEFT JOIN student_avatars a ON a.student_id = s.id ORDER BY s.id;")
                 self.send_json(res.get("rows", []))
             except Exception as e:
                 self.send_error_json(e)
@@ -857,6 +1049,58 @@ class handler(BaseHTTPRequestHandler):
             self.send_json({"error": "invalid JSON body"}, 400)
             return
 
+        # Personal profile routes. These come first: the edit/delete branch below matches any
+        # path ending in /delete, which would swallow .../avatar/delete.
+        #   POST /api/me/profile {handle?, bio?, links?}  — only the fields you send change
+        #   POST /api/me/avatar {image: "data:image/...;base64,..."} — new photo, new URL
+        #   POST /api/me/avatar/delete                    — remove your photo
+        #   POST /api/students/:id/avatar/delete          — remove a photo: yourself or a founder
+        avatar_delete = re.search(r'/api/students/([^/]+)/avatar/delete$', path)
+        if path.endswith('/api/me/profile') or path.endswith('/api/me/avatar') or path.endswith('/api/me/avatar/delete') or avatar_delete:
+            try:
+                me = self.current_student_id()
+                if path.endswith('/api/me/profile'):
+                    sets, params = [], []
+                    if 'handle' in body:
+                        params.append(validate_handle(body['handle']))
+                        sets.append(f"handle = ${len(params)}::text")
+                    if 'bio' in body:
+                        if body['bio'] is not None and not isinstance(body['bio'], str):
+                            raise BadRequest("'bio' must be text")
+                        params.append(text_field(body['bio'], "bio", BIO_MAX))
+                        sets.append(f"bio = ${len(params)}::text")
+                    if 'links' in body:
+                        params.append(pg_text_array(validate_links(body['links']), "links", LINKS_MAX, LINK_MAX_LEN))
+                        sets.append(f"links = ${len(params)}::text[]")
+                    if sets:
+                        params.append(me)
+                        try:
+                            query_neon(f"UPDATE students SET {', '.join(sets)} WHERE id = ${len(params)}::int;", params)
+                        except Exception as e:
+                            if is_handle_conflict(e):
+                                raise ApiError("that handle is taken", 409)
+                            raise
+                    self.send_json(profile_row(me))
+                elif path.endswith('/api/me/avatar'):
+                    data, mime = parse_avatar_data_url(body.get('image'))
+                    key = secrets.token_hex(16)
+                    query_neon("INSERT INTO student_avatars (student_id, key, mime, data) VALUES ($1::int, $2::text, $3::text, decode($4::text, 'base64')) "
+                               "ON CONFLICT (student_id) DO UPDATE SET key = EXCLUDED.key, mime = EXCLUDED.mime, data = EXCLUDED.data, updated_at = now();",
+                               [me, key, mime, base64.b64encode(data).decode('ascii')])
+                    self.send_json({"avatarUrl": f"/api/avatars/{key}"})
+                else:
+                    target = me if not avatar_delete else to_int(avatar_delete.group(1), "student id")
+                    if target != me:
+                        if not is_founder(me):
+                            raise AuthError("only the student or a founder can remove this photo", 403)
+                        if not query_neon("SELECT 1 FROM students WHERE id = $1::int;", [target]).get("rows"):
+                            raise ApiError("Student not found", 404)
+                    remove_avatar(target)
+                    self.send_json({"avatarUrl": None})
+            except Exception as e:
+                self.send_error_json(e)
+            return
+
         # 0. Edit / delete posts
         #    POST /api/posts/:id/edit {content}            — feed post, author only
         #    POST /api/posts/:id/delete                    — feed post, author only
@@ -1029,7 +1273,7 @@ class handler(BaseHTTPRequestHandler):
         if path.endswith('/api/students') or path.endswith('/students'):
             try:
                 email, ms_name = self.signed_in_user()
-                find = "SELECT id, name, email, department, year, skills, interests FROM students WHERE lower(email) = $1;"
+                find = f"SELECT {PROFILE_COLS} {PROFILE_FROM} WHERE lower(s.email) = $1;"
                 existing = query_neon(find, [email]).get("rows", [])
                 if existing:
                     self.send_json(dict(existing[0], isNew=False), 200)
@@ -1038,11 +1282,16 @@ class handler(BaseHTTPRequestHandler):
                 year = to_int(body.get('year', 2), "year")
                 skills = pg_text_array(body.get('skills', []), "skills")
                 interests = pg_text_array(body.get('interests', []), "interests")
-                sql = "INSERT INTO students (name, email, department, year, skills, interests) VALUES ($1, $2, $3, $4, $5::text[], $6::text[]) ON CONFLICT (email) DO NOTHING RETURNING id, name, email, department, year, skills, interests;"
-                rows = query_neon(sql, [ms_name[:100], email, dept, year, skills, interests]).get("rows", [])
+                sql = "INSERT INTO students (name, email, department, year, skills, interests, handle) VALUES ($1, $2, $3, $4, $5::text[], $6::text[], $7::text) ON CONFLICT (email) DO NOTHING RETURNING id;"
+                for attempt in range(5):   # two sign-ups picking the same handle at once: the loser retries
+                    try:
+                        rows = query_neon(sql, [ms_name[:100], email, dept, year, skills, interests, suggest_handle(ms_name)]).get("rows", [])
+                        break
+                    except Exception as e:
+                        if attempt == 4 or not is_handle_conflict(e):
+                            raise
                 is_new = bool(rows)
-                if not rows:   # created by a parallel request a moment ago
-                    rows = query_neon(find, [email]).get("rows", [])
+                rows = query_neon(find, [email]).get("rows", [])   # also covers a parallel sign-up a moment ago
                 self.send_json(dict(rows[0], isNew=is_new), 200)
             except Exception as e:
                 self.send_error_json(e)
@@ -1060,9 +1309,9 @@ class handler(BaseHTTPRequestHandler):
                     raise BadRequest("year must be between 1 and 6")
                 skills = pg_text_array(body.get('skills', []), "skills")
                 interests = pg_text_array(body.get('interests', []), "interests")
-                sql = "UPDATE students SET department = $1, year = $2, skills = $3::text[], interests = $4::text[] WHERE id = $5 RETURNING id, name, department, year, skills, interests;"
-                res = query_neon(sql, [dept, year, skills, interests, s_id])
-                self.send_json(res["rows"][0], 200)
+                sql = "UPDATE students SET department = $1, year = $2, skills = $3::text[], interests = $4::text[] WHERE id = $5;"
+                query_neon(sql, [dept, year, skills, interests, s_id])
+                self.send_json(profile_row(s_id, with_email=False), 200)
             except Exception as e:
                 self.send_error_json(e)
             return
