@@ -31,11 +31,12 @@
     rel="stylesheet">
 
 
-  <link rel="stylesheet" href="style.css?v=3.2">
+  <link rel="stylesheet" href="style.css?v=3.3">
   <link rel="stylesheet" href="profile.css?v=1">
   <link rel="stylesheet" href="landing.css?v=4">
   <link rel="stylesheet" href="landing-demos.css?v=2">
   <link rel="stylesheet" href="cat-companion.css">
+  <link rel="stylesheet" href="mobile.css?v=1">
 
 
   <link rel="icon" type="image/svg+xml" href="logo.svg?v=2">
@@ -1367,6 +1368,9 @@
           <div class="chat-main" id="chat-main-area">
             <!-- Header -->
             <div class="chat-header" id="chat-header">
+              <button type="button" class="chat-back" id="chat-back" aria-label="Back to contacts">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              </button>
               <div class="chat-partner-info">
                 <div class="user-avatar-sm" id="chat-partner-avatar">?</div>
                 <div>
@@ -1410,6 +1414,65 @@
 
 
 
+
+  <!-- Phone navigation (shown at <= 860px by mobile.css; buttons drive the sidebar items, see mobile.js) -->
+  <nav class="m-tabbar" id="m-tabbar" aria-label="Main sections">
+    <button type="button" class="m-tab" data-m-tab="feed" aria-label="Feed">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg>
+      <span class="m-tab-label">Feed</span>
+    </button>
+    <button type="button" class="m-tab" data-m-tab="students" aria-label="Students">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+      <span class="m-tab-label">Students</span>
+    </button>
+    <button type="button" class="m-tab" data-m-tab="projects" aria-label="Projects">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+      <span class="m-tab-label">Projects</span>
+    </button>
+    <button type="button" class="m-tab" data-m-tab="messages" aria-label="Messages">
+      <span class="m-tab-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+        <span class="m-badge hidden" id="m-badge-messages"></span>
+      </span>
+      <span class="m-tab-label">Messages</span>
+    </button>
+    <button type="button" class="m-tab" id="m-tab-more" data-m-tab="more" aria-label="More" aria-haspopup="dialog" aria-expanded="false" aria-controls="m-sheet">
+      <span class="m-tab-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>
+        <span class="m-dot hidden" id="m-dot-more"></span>
+      </span>
+      <span class="m-tab-label">More</span>
+    </button>
+  </nav>
+
+  <div class="m-sheet-backdrop" id="m-sheet-backdrop" hidden></div>
+  <div class="m-sheet" id="m-sheet" role="dialog" aria-modal="true" aria-label="More" hidden>
+    <div class="m-sheet-grip" aria-hidden="true"></div>
+    <div class="m-sheet-list">
+      <button type="button" class="m-sheet-item" data-m-go="network">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"></line><line x1="15.4" y1="6.5" x2="8.6" y2="10.5"></line></svg>
+        <span>Social Network Graph</span>
+        <span class="nav-badge hidden" id="m-badge-requests"></span>
+      </button>
+      <button type="button" class="m-sheet-item" data-m-go="groups">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
+        <span>Groups &amp; Teams</span>
+        <span class="nav-badge hidden" id="m-badge-invites"></span>
+      </button>
+      <button type="button" class="m-sheet-item" data-m-go="profile">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+        <span>My profile</span>
+      </button>
+      <button type="button" class="m-sheet-item" data-m-go="about">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+        <span>About</span>
+      </button>
+      <button type="button" class="m-sheet-item m-sheet-danger" data-m-go="signout">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        <span>Sign out</span>
+      </button>
+    </div>
+  </div>
 
   <!-- ============================================== -->
 
@@ -1976,8 +2039,9 @@
 
   <script src="landing.js?v=3"></script>
   <script src="landing-demos.js?v=2"></script>
-  <script src="app.js?v=3.6"></script>
+  <script src="app.js?v=3.7"></script>
   <script src="profile.js?v=1"></script>
+  <script src="mobile.js?v=1"></script>
   <script src="cat-companion.js"></script>
 
 
