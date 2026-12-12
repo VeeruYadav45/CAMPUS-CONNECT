@@ -16,7 +16,9 @@ const State = {
   selectedChatPartnerId: null,
   chatPollTimer: null,
   requests: { incoming: [], outgoing: [] },
-  teamInvites: []
+  teamInvites: [],
+  unread: { total: 0, byPartner: {} },   // unread DMs, from /api/messages/unread
+  readUpTo: {}                           // partnerId -> newest message id already marked read
 };
 
 // --- API Helpers ---
@@ -42,7 +44,7 @@ async function getIdToken(forceRefresh = false) {
   }
 }
 
-async function apiRequest(method, endpoint, body) {
+async function apiRequest(method, endpoint, body, { quiet = false } = {}) {
   const send = async (forceRefresh) => {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -69,7 +71,7 @@ async function apiRequest(method, endpoint, body) {
     return json.data;
   } catch (err) {
     console.error(`${method} ${endpoint} failed:`, err);
-    showToast(err.message, 'error');
+    if (!quiet) showToast(err.message, 'error');   // background checks fail silently
     throw err;
   }
 }
@@ -79,7 +81,7 @@ async function apiRequest(method, endpoint, body) {
 const pendingWrites = new Map();
 
 const API = {
-  get(endpoint) { return apiRequest('GET', endpoint); },
+  get(endpoint, opts) { return apiRequest('GET', endpoint, undefined, opts); },
   post(endpoint, body) {
     const key = endpoint + '|' + JSON.stringify(body || {});
     if (pendingWrites.has(key)) return pendingWrites.get(key);
@@ -134,6 +136,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
   setupKeywordSearch();
   initMicrosoftAuth();
+
+  // Unread-message badge: check every 30 s while the page is visible, and right
+  // away when you come back to the browser tab.
+  setInterval(() => { if (!document.hidden) loadUnreadCounts(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadUnreadCounts(); });
 
   try {
     await refreshAllData();
@@ -231,6 +238,7 @@ async function refreshAllData() {
 
     await loadConnectionRequests();
     await loadTeamInvites();
+    await loadUnreadCounts();
     updateCounters();
     populateSelectDropdowns();
     renderStudentsGrid();
@@ -1504,13 +1512,51 @@ function chatContacts() {
   return State.students.filter(s => s.id !== State.activeStudentId && (!me || isConnected(me, s.id)));
 }
 
+// --- Unread messages ---
+// The server keeps a "last read" message id for each of your chats; newer
+// messages sent to you are unread. Shown on the Direct Messages tab and per contact.
+async function loadUnreadCounts() {
+  if (!signedInStudentId()) {
+    State.unread = { total: 0, byPartner: {} };
+  } else {
+    try {
+      State.unread = await API.get('/api/messages/unread', { quiet: true });
+    } catch (e) { /* offline for a moment: keep the last known counts */ }
+  }
+  const n = State.unread.total;
+  const badge = document.getElementById('messages-badge');
+  if (badge) {
+    badge.textContent = n > 99 ? '99+' : n;
+    badge.title = `${n} unread message${n === 1 ? '' : 's'}`;
+    badge.classList.toggle('hidden', n === 0);
+  }
+  if (document.getElementById('tab-messages')?.classList.contains('active')) renderChatContacts();
+}
+
+// Called after a conversation is drawn: if you are looking at it (signed in,
+// Messages tab open, browser tab visible), mark it read up to the newest
+// message from your partner that is on screen.
+async function markChatRead(partnerId, messages) {
+  const me = signedInStudentId();
+  if (!me || me !== State.activeStudentId || document.hidden) return;
+  if (!document.getElementById('tab-messages')?.classList.contains('active')) return;
+  const newest = messages.reduce((mx, m) => (m.senderId === partnerId && m.id > mx ? m.id : mx), 0);
+  if (newest <= (State.readUpTo[partnerId] || 0)) return;
+  try {
+    await API.post('/api/messages/read', { partnerId, upToId: newest });
+    State.readUpTo[partnerId] = newest;
+    await loadUnreadCounts();
+  } catch (e) { }
+}
+
 function initChatTab() {
   renderChatContacts();
 
-  // Default to first contact if none selected
+  // Default to the first contact with unread messages, else the first contact
   const contacts = chatContacts();
   if (contacts.length > 0 && !State.selectedChatPartnerId) {
-    selectChatPartner(contacts[0].id);
+    const firstUnread = contacts.find(c => State.unread.byPartner[c.id]);
+    selectChatPartner((firstUnread || contacts[0]).id);
   } else if (State.selectedChatPartnerId) {
     selectChatPartner(State.selectedChatPartnerId);
   }
@@ -1537,8 +1583,13 @@ function renderChatContacts() {
         <div class="name">${nameHtml(c.name, c.id)}</div>
         <div class="dept">${escapeHtml(c.department)} &bull; Year ${c.year}</div>
       </div>
+      ${unreadBadge(State.unread.byPartner[c.id] || 0)}
     </div>
   `).join('');
+}
+
+function unreadBadge(n) {
+  return n ? `<span class="nav-badge" title="${n} unread">${n > 99 ? '99+' : n}</span>` : '';
 }
 
 async function selectChatPartner(partnerId) {
@@ -1599,6 +1650,7 @@ async function loadConversation() {
     if (wasAtBottom || messages.length > 0) {
       thread.scrollTop = thread.scrollHeight;
     }
+    markChatRead(State.selectedChatPartnerId, messages);
   } catch (err) {
     console.error("Failed to load conversation:", err);
   }

@@ -1647,7 +1647,7 @@ textarea:focus {
   gap: 0.5rem;
 }
 
-/* Connection requests badge on the Social Network Graph tab */
+/* Count badges: requests, invites and unread messages on the nav tabs; unread per chat contact */
 .nav-badge {
   margin-left: auto;
   min-width: 1.25rem;
