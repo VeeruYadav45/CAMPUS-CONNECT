@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler
 import base64
 import hashlib
+import heapq
 import hmac
 import json
 import time
@@ -408,9 +409,11 @@ for _stmt in SCHEMA_STATEMENTS:
         pass
 
 class handler(BaseHTTPRequestHandler):
-    def send_json(self, data, status=200):
+    def send_json(self, data, status=200, headers=None):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -453,6 +456,32 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip('/')
+
+        # Public starting page: aggregate counts only, no names, emails or IDs.
+        if path.endswith('/api/stats'):
+            try:
+                row = query_neon(
+                    "SELECT (SELECT count(*) FROM students) AS students, "
+                    "(SELECT count(*) FROM project_posts) AS projects, "
+                    "(SELECT count(*) FROM groups) AS groups, "
+                    "(SELECT count(*) FROM connections) AS connections, "
+                    "(SELECT count(*) FROM posts) AS posts;").get("rows", [{}])[0]
+                out = {k: int(row.get(k) or 0) for k in ("students", "projects", "groups", "connections", "posts")}
+                out["membersOnly"] = True
+                # Public and identical for everyone: let Vercel's edge cache it for a minute
+                self.send_json(out, headers={"Cache-Control": "public, max-age=30, s-maxage=60"})
+            except Exception:
+                # anonymous visitors never see database error details
+                self.send_json({"error": "stats unavailable"}, 503)
+            return
+
+        # Members-only: every other read needs a signed-in student with a profile
+        # (401 without a valid token, 403 if they have not registered yet).
+        try:
+            self.current_student_id()
+        except Exception as e:
+            self.send_error_json(e)
+            return
 
         # 0. GET /api/search?q=words — keyword + prefix search over feed posts and
         #    project posts with a Trie. Every word must match (AND), each word is a
@@ -733,8 +762,8 @@ class handler(BaseHTTPRequestHandler):
                     inter = me_set & other_set
                     score = len(inter) / len(union) if union else 0.0
                     results.append({"student": s, "similarity": round(score, 4)})
-                results.sort(key=lambda x: x["similarity"], reverse=True)
-                self.send_json(results[:10])
+                # Bounded heap, O(N log k): best similarity first, ties -> smaller ID (as TopKRanker in C++)
+                self.send_json(heapq.nlargest(10, results, key=lambda x: (x["similarity"], -x["student"]["id"])))
             except Exception as e:
                 self.send_error_json(e)
             return
@@ -790,8 +819,8 @@ class handler(BaseHTTPRequestHandler):
                         # show the student's own spelling of each matched skill
                         "matchedSkills": [sk for sk in (s.get("skills") or []) if str(sk).strip().lower() in inter]
                     })
-                candidates.sort(key=lambda x: x["score"], reverse=True)
-                self.send_json({"results": candidates[:k]})
+                # Top-K with a bounded heap, O(N log k): best score first, ties -> smaller ID (as TopKRanker in C++)
+                self.send_json({"results": heapq.nlargest(k, candidates, key=lambda x: (x["score"], -x["studentId"]))})
             except Exception as e:
                 self.send_error_json(e)
             return
@@ -1003,17 +1032,18 @@ class handler(BaseHTTPRequestHandler):
                 find = "SELECT id, name, email, department, year, skills, interests FROM students WHERE lower(email) = $1;"
                 existing = query_neon(find, [email]).get("rows", [])
                 if existing:
-                    self.send_json(existing[0], 200)
+                    self.send_json(dict(existing[0], isNew=False), 200)
                     return
                 dept = text_field(body.get('department', 'CSE'), "department", 50) or 'CSE'
                 year = to_int(body.get('year', 2), "year")
-                skills = pg_text_array(body.get('skills', ['C++', 'Python', 'DSA']), "skills")
-                interests = pg_text_array(body.get('interests', ['Web Dev', 'AI']), "interests")
+                skills = pg_text_array(body.get('skills', []), "skills")
+                interests = pg_text_array(body.get('interests', []), "interests")
                 sql = "INSERT INTO students (name, email, department, year, skills, interests) VALUES ($1, $2, $3, $4, $5::text[], $6::text[]) ON CONFLICT (email) DO NOTHING RETURNING id, name, email, department, year, skills, interests;"
                 rows = query_neon(sql, [ms_name[:100], email, dept, year, skills, interests]).get("rows", [])
+                is_new = bool(rows)
                 if not rows:   # created by a parallel request a moment ago
                     rows = query_neon(find, [email]).get("rows", [])
-                self.send_json(rows[0], 200)
+                self.send_json(dict(rows[0], isNew=is_new), 200)
             except Exception as e:
                 self.send_error_json(e)
             return

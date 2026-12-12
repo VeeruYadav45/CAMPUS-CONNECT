@@ -615,6 +615,32 @@ int main() {
         }
     });
 
+    // GET /api/stats: aggregate counts for the starting page. The local server has
+    // no sign-in, so membersOnly is false (the frontend offers "Open local demo").
+    svr.Get("/api/stats", [](const httplib::Request &, httplib::Response &res) {
+        std::lock_guard<std::mutex> lock(serverMutex);
+        vector<Student> students = store.getAllStudents();
+        long long edges = 0; // each undirected edge is seen from both ends; count it once
+        for (const auto &s : students) {
+            for (int cid : graph.getConnections(s.getId())) {
+                if (cid > s.getId()) edges++;
+            }
+        }
+        long long projects = 0, feedPosts = 0;
+        for (const auto &p : store.getAllPosts()) {
+            if (projectPostMetaMap.find(p.getPostId()) != projectPostMetaMap.end()) projects++;
+            else feedPosts++;
+        }
+        json j;
+        j["students"] = (long long)students.size();
+        j["projects"] = projects;
+        j["groups"] = (long long)store.getAllGroups().size();
+        j["connections"] = edges;
+        j["posts"] = feedPosts;
+        j["membersOnly"] = false;
+        sendJsonOk(res, j);
+    });
+
     // 7b. GET /api/connections
     svr.Get("/api/connections", [](const httplib::Request &, httplib::Response &res) {
         std::lock_guard<std::mutex> lock(serverMutex);

@@ -27,7 +27,10 @@ const State = {
 // On 401 (e.g. token expired after ~1 hour) we refresh it once and retry.
 async function getIdToken(forceRefresh = false) {
   if (!msalInstance || !sessionStorage.getItem("geu_student_email")) return null;
-  const account = msalInstance.getAllAccounts()[0];
+  // Use the account that signed in on this tab (matched by email), never just
+  // "the first cached one".
+  const email = (sessionStorage.getItem("geu_student_email") || "").toLowerCase();
+  const account = msalInstance.getAllAccounts().find(a => (a.username || "").toLowerCase() === email);
   if (!account) return null;
   try {
     // Same scope as sign-in, so MSAL answers from its cache; every result
@@ -130,26 +133,169 @@ function showToast(message, type = 'info') {
   }, 4000);
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
+document.addEventListener('DOMContentLoaded', () => {
   setupNavigation();
   setupModals();
   setupEventListeners();
   setupKeywordSearch();
   initMicrosoftAuth();
+  setupLandingEntry();
+  setupOnboarding();
 
   // Unread-message badge: check every 30 s while the page is visible, and right
-  // away when you come back to the browser tab.
+  // away when you come back to the browser tab. (Does nothing while signed out.)
   setInterval(() => { if (!document.hidden) loadUnreadCounts(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadUnreadCounts(); });
 
+  bootEntry();
+});
+
+// ==========================================================================
+// Entry flow: starting page -> (sign in) -> app
+// The starting page makes ONE request, GET /api/stats (public). Everything else
+// is loaded only after the visitor enters the app, because the members-only
+// server answers 401 to every other GET until you sign in.
+// ==========================================================================
+const Entry = {
+  membersOnly: true,   // from /api/stats; false = the local C++ server (no sign-in)
+  inApp: false,        // visitor has entered the app (signed in or local demo)
+  appLoaded: false,
+  pendingNew: false,   // server said this is the first sign-in
+  busy: false
+};
+
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const STATS_TIMEOUT_MS = 4000;     // give up on /api/stats after this long
+const STATS_BLOCK_MS = 1200;       // never hold the entry decision longer than this
+
+async function fetchSiteStats() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), STATS_TIMEOUT_MS);
+  try {
+    const res = await fetch('/api/stats', { signal: ctrl.signal });
+    if (res.status === 404) return { legacy: true };   // older local server without /api/stats
+    if (!res.ok) return null;
+    const json = await res.json();
+    return (json && json.data && typeof json.data === 'object') ? json.data : json;
+  } catch (e) {
+    return null;   // counts are simply hidden
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Apply a /api/stats answer to the starting page (counts + local-server mode).
+function applySiteStats(stats) {
+  Entry.membersOnly = stats ? (stats.legacy ? false : stats.membersOnly !== false) : true;
+  window.CCLanding?.setStats(stats && !stats.legacy ? stats : null);
+  if (!Entry.inApp) window.CCLanding?.setMode(landingMode());
+}
+
+async function isSignedIn() {
+  return !!sessionStorage.getItem('geu_student_email') && !!(await getIdToken());
+}
+
+function landingMode() {
+  return { inApp: Entry.inApp, demo: !Entry.membersOnly };
+}
+
+async function bootEntry() {
+  try {
+    const statsPromise = fetchSiteStats();
+    if (await isSignedIn()) {
+      Entry.inApp = true;
+      statsPromise.then(applySiteStats);          // only matters if they open the starting page later
+      document.body.classList.remove('ld-boot');
+      await loadAppData();
+      maybeOfferProfile();
+    } else {
+      // Don't leave a blank page while a cold server wakes up: after a short
+      // wait decide as members-only; the counts and mode follow when they arrive.
+      const early = await Promise.race([statsPromise, sleep(STATS_BLOCK_MS).then(() => STATS_PENDING)]);
+      if (early === STATS_PENDING) {
+        applySiteStats(null);
+        statsPromise.then(late => { if (late) applySiteStats(late); });
+      } else {
+        applySiteStats(early);
+      }
+      showLanding({ focus: false });
+    }
+  } catch (e) {
+    console.warn('Start-up problem:', e);
+    if (!Entry.inApp) showLanding({ focus: false });
+  } finally {
+    document.body.classList.remove('ld-boot');
+  }
+}
+const STATS_PENDING = Symbol('stats-pending');
+
+function showLanding({ focus = true, refresh = false } = {}) {
+  const root = document.getElementById('landing');
+  document.body.classList.remove('ld-boot');
+  document.body.classList.add('landing-active');
+  // The 3-second chat poll must not keep running behind the starting page
+  if (State.chatPollTimer) { clearInterval(State.chatPollTimer); State.chatPollTimer = null; }
+  window.CCLanding?.setMode(landingMode());
+  window.CCLanding?.show();
+  window.scrollTo(0, 0);
+  root.classList.remove('is-leaving');
+  if (refresh) fetchSiteStats().then(st => { if (st && !st.legacy) window.CCLanding?.setStats(st); });
+  if (focus) document.getElementById('landing-main')?.focus({ preventScroll: true });
+}
+
+// Put keyboard focus on something visible in the app after a view switch.
+function focusAppEntry() {
+  const el = document.querySelector('.sidebar .nav-item.active') || document.querySelector('.sidebar .nav-item');
+  if (el && el.offsetParent !== null) el.focus({ preventScroll: true });
+}
+
+// Landing -> app, with a short fade. Loads the data the first time.
+async function enterApp() {
+  if (Entry.busy) return;
+  Entry.busy = true;
+  try {
+    const root = document.getElementById('landing');
+    if (!prefersReducedMotion()) { root.classList.add('is-leaving'); await sleep(320); }
+    document.body.classList.remove('landing-active', 'ld-boot');
+    root.classList.remove('is-leaving');
+    window.CCLanding?.hide();
+    Entry.inApp = true;
+    window.CCLanding?.setMode(landingMode());
+    window.scrollTo(0, 0);
+    if (!prefersReducedMotion()) {
+      document.body.classList.add('app-entering');
+      setTimeout(() => document.body.classList.remove('app-entering'), 600);
+    }
+    if (!Entry.appLoaded) await loadAppData();
+    // Back from the starting page with Messages open: resume the chat poll
+    if (!State.chatPollTimer && State.selectedChatPartnerId &&
+        document.getElementById('tab-messages')?.classList.contains('active')) {
+      initChatTab();
+    }
+    focusAppEntry();
+    maybeOfferProfile();
+  } finally {
+    Entry.busy = false;
+  }
+}
+
+// Load everything the app needs (only called once the visitor is inside).
+// Does not open the profile step: callers do that once the app is visible.
+async function loadAppData() {
+  Entry.appLoaded = true;
   try {
     await refreshAllData();
     // Signed in before this update (no saved profile ID yet)? Ask the server once.
-    if (sessionStorage.getItem("geu_student_email") && !signedInStudentId() && await getIdToken()) {
+    if (sessionStorage.getItem('geu_student_email') && !signedInStudentId() && await getIdToken()) {
       try {
-        const profile = await API.post("/api/students", {});
-        sessionStorage.setItem("geu_student_id", String(profile.id));
+        const profile = await API.post('/api/students', {});
+        sessionStorage.setItem('geu_student_id', String(profile.id));
         await refreshAllData();
+        if (profile.isNew) Entry.pendingNew = true;
       } catch (e) { /* not signed in any more; browse anonymously */ }
     }
     // Signed in? Show the site as yourself. Otherwise browse as the first student.
@@ -160,9 +306,170 @@ document.addEventListener('DOMContentLoaded', async () => {
       setActiveStudent(State.students[0].id);
     }
   } catch (e) {
-    console.warn("Backend not yet connected or empty. Attempting demo load...", e);
+    console.warn('Backend not yet connected or empty. Attempting demo load...', e);
   }
-});
+}
+
+// Offer "Complete your profile" when the account is new, or the signed-in
+// student still has neither skills nor interests (matching needs them).
+// "Skip" hides it for the rest of this browser-tab session.
+const ONB_SKIP_KEY = 'cc_onb_skipped';
+function maybeOfferProfile() {
+  const wasNew = Entry.pendingNew;
+  Entry.pendingNew = false;
+  const id = signedInStudentId();
+  if (!id || document.body.classList.contains('landing-active')) return;
+  if (sessionStorage.getItem(ONB_SKIP_KEY)) return;
+  const me = State.students.find(s => s.id === id);
+  const empty = me && !(me.skills || []).length && !(me.interests || []).length;
+  if (wasNew || empty) openOnboarding();
+}
+
+function setupLandingEntry() {
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-landing-action]');
+    if (!btn || btn.disabled) return;
+    const action = btn.dataset.landingAction;
+    if (action === 'demo') { enterApp(); return; }
+    if (Entry.inApp) { enterApp(); return; }          // "Back to the app"
+    handleMicrosoftLogin();
+  });
+  document.getElementById('btn-about')?.addEventListener('click', () => showLanding({ refresh: true }));
+}
+
+// Busy state for the sign-in buttons (starting page and navbar)
+function setLandingBusy(on) {
+  document.querySelectorAll('[data-landing-action="primary"], #btn-ms-login').forEach(b => {
+    b.disabled = on;
+    if (on) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+  });
+  if (on) {
+    document.querySelectorAll('#landing [data-cta-label]').forEach(el => { el.textContent = 'Signing you in\u2026'; });
+  } else {
+    window.CCLanding?.setMode(landingMode());   // restores the normal labels
+  }
+}
+
+// ----- First sign-in: "Complete your profile" -----
+const Onboarding = { skills: [], interests: [], opener: null };
+const ONB_MAX_ITEMS = 20;
+
+function setupOnboarding() {
+  const modal = document.getElementById('modal-onboarding');
+  if (!modal) return;
+  modal.querySelectorAll('.chip-field').forEach(field => {
+    const kind = field.dataset.chips;
+    const input = field.querySelector('input');
+    input.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' || ev.key === ',') { ev.preventDefault(); addChips(kind, input); }
+      else if (ev.key === 'Backspace' && !input.value && Onboarding[kind].length) {
+        Onboarding[kind].pop(); renderChips(kind);
+      }
+    });
+    input.addEventListener('blur', () => addChips(kind, input));
+    field.addEventListener('click', ev => {
+      const rm = ev.target.closest('[data-remove]');
+      if (rm) { Onboarding[kind].splice(parseInt(rm.dataset.remove), 1); renderChips(kind); input.focus(); }
+    });
+  });
+  document.getElementById('onb-skip').addEventListener('click', closeOnboarding);
+  document.getElementById('form-onboarding').addEventListener('submit', saveOnboarding);
+}
+
+function addChips(kind, input) {
+  const err = document.getElementById('onb-error');
+  input.value.split(',').map(t => t.trim()).filter(Boolean).forEach(raw => {
+    const text = raw.slice(0, 50);
+    const list = Onboarding[kind];
+    if (list.some(x => x.toLowerCase() === text.toLowerCase())) return;
+    if (list.length >= ONB_MAX_ITEMS) { err.textContent = `You can add up to ${ONB_MAX_ITEMS} ${kind}.`; err.hidden = false; return; }
+    list.push(text);
+  });
+  input.value = '';
+  renderChips(kind);
+}
+
+function renderChips(kind) {
+  const field = document.querySelector(`#modal-onboarding .chip-field[data-chips="${kind}"]`);
+  field.querySelector('.chip-list').innerHTML = Onboarding[kind].map((t, i) =>
+    `<li>${escapeHtml(t)}<button type="button" data-remove="${i}" aria-label="Remove ${escapeHtml(t)}">&times;</button></li>`).join('');
+  document.getElementById(`onb-${kind}-count`).textContent = `${Onboarding[kind].length}/${ONB_MAX_ITEMS}`;
+}
+
+// Attached to document while the step is open, so Esc/Tab work even when
+// focus is not inside the modal (e.g. after a click on the backdrop).
+function onboardingKeydown(ev) {
+  const modal = document.getElementById('modal-onboarding');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (ev.key === 'Escape') { closeOnboarding(); return; }
+  if (ev.key !== 'Tab') return;
+  const f = [...modal.querySelectorAll('input, select, button')].filter(x => !x.disabled && x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], lastEl = f[f.length - 1];
+  if (!modal.contains(document.activeElement)) { ev.preventDefault(); (ev.shiftKey ? lastEl : first).focus(); }
+  else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); lastEl.focus(); }
+  else if (!ev.shiftKey && document.activeElement === lastEl) { ev.preventDefault(); first.focus(); }
+}
+
+// Keep the app behind the step out of the tab order and the accessibility tree
+function setAppInert(on) {
+  document.querySelectorAll('#navbar, .app-layout').forEach(el => { el.inert = on; if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); });
+}
+
+function openOnboarding() {
+  const modal = document.getElementById('modal-onboarding');
+  if (!modal || !modal.classList.contains('hidden')) return;
+  Onboarding.skills = []; Onboarding.interests = [];
+  renderChips('skills'); renderChips('interests');
+  document.getElementById('form-onboarding').reset();
+  const errEl = document.getElementById('onb-error');
+  errEl.textContent = ''; errEl.hidden = true;
+  Onboarding.opener = document.activeElement;
+  setAppInert(true);
+  document.addEventListener('keydown', onboardingKeydown);
+  modal.classList.remove('hidden');
+  document.getElementById('onb-department').focus();
+}
+
+function closeOnboarding() {
+  document.getElementById('modal-onboarding').classList.add('hidden');
+  document.removeEventListener('keydown', onboardingKeydown);
+  setAppInert(false);
+  sessionStorage.setItem(ONB_SKIP_KEY, '1');   // not offered again until the next sign-in
+  const op = Onboarding.opener;
+  Onboarding.opener = null;
+  if (op && op !== document.body && op.isConnected && op.offsetParent !== null && !op.closest('#modal-onboarding')) op.focus();
+  else focusAppEntry();
+}
+
+async function saveOnboarding(e) {
+  e.preventDefault();
+  const err = document.getElementById('onb-error');
+  addChips('skills', document.getElementById('onb-skills-input'));
+  addChips('interests', document.getElementById('onb-interests-input'));
+  const department = document.getElementById('onb-department').value.trim();
+  const year = parseInt(document.getElementById('onb-year').value);
+  if (!department) { err.textContent = 'Enter your department, for example CSE.'; err.hidden = false; return; }
+  if (!(year >= 1 && year <= 6)) { err.textContent = 'Choose your year (1 to 6).'; err.hidden = false; return; }
+  err.hidden = true;
+  const id = signedInStudentId();
+  if (!id) { closeOnboarding(); return; }
+  const save = document.getElementById('onb-save');
+  save.disabled = true;
+  try {
+    await API.post(`/api/students/${id}/update`, {
+      department, year, skills: [...Onboarding.skills], interests: [...Onboarding.interests]
+    });
+    closeOnboarding();
+    showToast('Profile saved.', 'success');
+    await refreshAllData();
+  } catch (ex) {
+    err.textContent = 'Could not save your profile: ' + (ex.message || ex);
+    err.hidden = false;
+  } finally {
+    save.disabled = false;
+  }
+}
 
 // --- Tab Switching ---
 function setupNavigation() {
@@ -1722,9 +2029,17 @@ function initMicrosoftAuth() {
   checkExistingMsSession();
 }
 
-async function handleMicrosoftLogin() {
-  if (!msalInstance) return;
+let signingIn = false;
 
+async function handleMicrosoftLogin() {
+  if (signingIn) return;   // a second click while the popup is open
+  if (!msalInstance) {
+    showToast("Sign-in is unavailable: the Microsoft sign-in library did not load. Check your connection and reload the page.", "error");
+    return;
+  }
+
+  signingIn = true;
+  setLandingBusy(true);
   try {
     const loginResponse = await msalInstance.loginPopup({
       scopes: ["user.read", "openid", "profile", "email"],
@@ -1742,40 +2057,53 @@ async function handleMicrosoftLogin() {
       return;
     }
 
-    onMicrosoftAuthSuccess(name, email);
+    msalInstance.setActiveAccount(account);
+    await onMicrosoftAuthSuccess(name, email);
   } catch (err) {
-    if (err.name !== "BrowserAuthError" || !err.message.includes("user_cancelled")) {
+    const code = err && (err.errorCode || "");
+    const msg = String((err && err.message) || err || "");
+    const ignorable = code === "interaction_in_progress" || msg.includes("interaction_in_progress") ||
+      code === "user_cancelled" || msg.includes("user_cancelled");
+    if (!ignorable) {
       console.error("Microsoft login error:", err);
-      showToast("Microsoft login failed: " + (err.message || err), "error");
+      showToast("Microsoft login failed: " + msg, "error");
     }
+  } finally {
+    signingIn = false;
+    setLandingBusy(false);
   }
 }
 
 async function onMicrosoftAuthSuccess(name, email) {
   sessionStorage.setItem("geu_student_email", email);
   sessionStorage.setItem("geu_student_name", name);
-
-  updateMsAuthUI(name, email);
-  showToast(`Welcome, ${name}! Signed in via Graphic Era Outlook 🎓`, "success");
+  sessionStorage.removeItem(ONB_SKIP_KEY);   // a fresh sign-in may be offered the profile step again
+  setLandingBusy(true);
 
   // Ask the server who we are. It verifies the Microsoft token and returns
-  // our profile, creating it on the first sign-in. (Emails are no longer in
-  // the public student list, so we can't match by email in the browser.)
+  // our profile, creating an empty one on the first sign-in ("isNew": true).
+  // (Emails are not in the public student list, so we can't match by email here.)
+  let me;
   try {
-    const me = await API.post("/api/students", {
-      name: name,
-      email: email,
-      department: "CSE",
-      year: 2,
-      skills: ["C++", "Python", "DSA"],
-      interests: ["Web Dev", "AI"]
-    });
-    sessionStorage.setItem("geu_student_id", String(me.id));
-    await refreshAllData();
-    setActiveStudent(me.id);
+    me = await API.post("/api/students", {});
   } catch (e) {
     console.warn("Could not load your student profile:", e);
+    sessionStorage.removeItem("geu_student_email");
+    sessionStorage.removeItem("geu_student_name");
+    sessionStorage.removeItem("geu_student_id");
+    setLandingBusy(false);
+    return;   // stay on the starting page; the error toast says why
   }
+  sessionStorage.setItem("geu_student_id", String(me.id));
+  updateMsAuthUI(name, email);
+  // Load everything while the starting page is still up (buttons say
+  // "Signing you in..."), so the previous screen never flashes.
+  Entry.appLoaded = false;
+  Entry.pendingNew = !!me.isNew;
+  await loadAppData();
+  setLandingBusy(false);
+  showToast(`Welcome, ${name}! Signed in via Graphic Era Outlook`, "success");
+  await enterApp();
 }
 
 function checkExistingMsSession() {
@@ -1797,16 +2125,10 @@ function updateMsAuthUI(name, email) {
 }
 
 function handleMicrosoftLogout() {
-  // Removing these also stops getIdToken() from attaching the token
-  sessionStorage.removeItem("geu_student_email");
-  sessionStorage.removeItem("geu_student_name");
-  sessionStorage.removeItem("geu_student_id");
-
-  const btnLogin = document.getElementById("btn-ms-login");
-  const profileDiv = document.getElementById("ms-user-profile");
-
-  if (btnLogin) btnLogin.style.display = "inline-flex";
-  if (profileDiv) profileDiv.style.display = "none";
-
-  showToast("Signed out of Graphic Era Outlook.", "info");
+  // Wipe the whole tab session: our keys, and MSAL's cached accounts and tokens
+  // (cacheLocation is sessionStorage). Then reload, so no DOM, State, timers or
+  // MSAL state from this account survive for the next person on this tab.
+  if (State.chatPollTimer) { clearInterval(State.chatPollTimer); State.chatPollTimer = null; }
+  sessionStorage.clear();
+  location.replace(location.pathname);
 }
