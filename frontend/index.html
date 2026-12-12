@@ -33,7 +33,7 @@
 
   <link rel="stylesheet" href="style.css?v=3.2">
   <link rel="stylesheet" href="profile.css?v=1">
-  <link rel="stylesheet" href="landing.css?v=3">
+  <link rel="stylesheet" href="landing.css?v=4">
   <link rel="stylesheet" href="landing-demos.css?v=2">
   <link rel="stylesheet" href="cat-companion.css">
 
@@ -57,6 +57,8 @@
   <noscript><p class="ld-noscript" role="alert">Campus Connect needs JavaScript. Please turn it on in your browser settings and reload this page.</p></noscript>
   <!-- ======================= Landing page (starting page) ======================= -->
   <div id="landing" class="landing" data-state="loading">
+    <div class="ld-nebula" id="ld-nebula" aria-hidden="true"></div>
+    <canvas id="ld-net" class="ld-net" aria-hidden="true"></canvas>
     <a class="skip-link" href="#landing-main">Skip to content</a>
 
     <header class="ld-bar" id="ld-bar">
@@ -80,7 +82,6 @@
     <main id="landing-main" tabindex="-1">
       <!-- Hero -->
       <section class="ld-hero" id="ld-top" aria-labelledby="hero-title">
-        <canvas id="ld-net" class="ld-net" aria-hidden="true"></canvas>
         <div class="ld-hero-inner">
           <p class="ld-kicker">For students of Graphic Era (Deemed to be University), Dehradun</p>
           <h1 id="hero-title">Find the teammate your project is missing.</h1>
@@ -112,7 +113,7 @@
         <div class="ld-split-head">
           <h2 id="why-title">Why we built it</h2>
         </div>
-        <div class="ld-split-body ld-prose">
+        <div class="ld-split-body ld-prose ld-panel">
           <p class="ld-lede">A good project needs the right mix of people, and on a big campus it is hard to know who they are.</p>
           <p>Finding teammates with the skills you need for a project, a hackathon or a competition usually means asking around in the same few circles. Someone in another department may be exactly who you need, and neither of you would ever find out.</p>
           <p>Campus Connect lets Graphic Era students find each other by skills and interests. You connect only with consent, you form teams around real projects, and you talk privately with the people you have connected with.</p>
@@ -217,7 +218,7 @@
         <div class="ld-split-head">
           <h2 id="faq-title">Questions, answered</h2>
         </div>
-        <div class="ld-split-body ld-faq">
+        <div class="ld-split-body ld-faq ld-panel">
           <details><summary>Who can join?</summary><p>Students with a Graphic Era Microsoft account ending in @geu.ac.in or @graphicera.ac.in.</p></details>
           <details><summary>How does sign-in work?</summary><p>You sign in through a Microsoft popup. The server verifies the Microsoft ID token (signature, tenant, app and expiry). Campus Connect never sees your password.</p></details>
           <details><summary>Is my email visible to others?</summary><p>No. The student directory does not show emails.</p></details>
@@ -247,7 +248,7 @@
       </section>
 
       <!-- Closing call -->
-      <section class="ld-closing" aria-labelledby="close-title">
+      <section class="ld-closing" id="ld-closing" aria-labelledby="close-title">
         <h2 id="close-title">Your next teammate is already on campus.</h2>
         <button type="button" class="ld-btn ld-btn-solid ld-btn-lg" data-landing-action="primary"><span data-cta-label>Sign in with GEU Outlook</span></button>
       </section>
@@ -1973,7 +1974,7 @@
 
 
 
-  <script src="landing.js?v=2"></script>
+  <script src="landing.js?v=3"></script>
   <script src="landing-demos.js?v=2"></script>
   <script src="app.js?v=3.6"></script>
   <script src="profile.js?v=1"></script>
