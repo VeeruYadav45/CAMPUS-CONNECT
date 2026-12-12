@@ -13,7 +13,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 REPO, OUT = sys.argv[1], sys.argv[2]
 FRONTEND = os.path.join(REPO, "frontend")
-conn = psycopg.connect("host=127.0.0.1 port=55432 dbname=neondb user=postgres password=localtest",
+conn = psycopg.connect(f"host=127.0.0.1 port={int(os.environ.get('CC_PG_PORT', '55432'))} dbname=neondb user=postgres password=localtest",
                        autocommit=True, cursor_factory=RawCursor)
 class UnknownStr(psycopg.adapt.Dumper):
     oid = 0
@@ -48,6 +48,12 @@ api.query_neon = real_query
 for s in api.SCHEMA_STATEMENTS: real_query(s)
 if os.environ.get("FOUNDER"): conn.execute("INSERT INTO site_roles VALUES (1, 'founder')")
 post_requests = []
+get_requests = []
+# Stands in for Microsoft sign-in: once the test sets the session email, the page
+# sends "test-<email>" tokens (injected before the app starts, like a real session).
+TEST_JS = b"""<script>
+window.getIdToken = async () => { const e = sessionStorage.getItem('geu_student_email'); return e ? 'test-' + e : null; };
+</script>"""
 def fake_verify(tok):
     if not tok.startswith("test-"): raise api.AuthError("invalid sign-in token")
     return tok[5:], "Aditya Bagri"
@@ -56,12 +62,15 @@ api.verify_ms_id_token = fake_verify
 class Dev(api.handler):
     def do_GET(self):
         if self.path.startswith("/api/"):
+            get_requests.append(self.path.split("?")[0])
             return super().do_GET()
         rel = self.path.split("?")[0].lstrip("/") or "index.html"
         fp = os.path.join(FRONTEND, rel)
         if not os.path.isfile(fp):
             self.send_response(404); self.end_headers(); return
         data = open(fp, "rb").read()
+        if rel == "index.html":
+            data = data.replace(b"</body>", TEST_JS + b"</body>", 1)
         self.send_response(200)
         self.send_header("Content-Type", mimetypes.guess_type(fp)[0] or "application/octet-stream")
         self.end_headers(); self.wfile.write(data)
@@ -82,8 +91,23 @@ o = webdriver.FirefoxOptions(); o.add_argument("-headless")
 d = webdriver.Firefox(options=o); d.set_window_size(1440, 1000)
 inject = lambda js: d.execute_script("const s=document.createElement('script'); s.textContent=arguments[0]; document.body.appendChild(s);", js)
 try:
+    # Signed out: only the public starting page; nothing members-only is requested
+    d.get("http://127.0.0.1:8090/")
+    WebDriverWait(d, 20).until(lambda x: "landing-active" in x.find_element(By.TAG_NAME, "body").get_attribute("class"))
+    time.sleep(2.5)                                   # let the counters finish counting up
+    check("signed out: starting page shown", d.find_element(By.ID, "landing").is_displayed())
+    check("signed out: no app data loaded", len(d.find_elements(By.CSS_SELECTOR, ".student-card")) == 0)
+    check("signed out: only /api/stats requested", set(get_requests) == {"/api/stats"}, get_requests)
+    check("signed out: no error toasts", not d.find_elements(By.CSS_SELECTOR, ".toast.error, .toast-error"))
+    shown = {e.get_attribute("data-count"): e.text for e in d.find_elements(By.CSS_SELECTOR, "#ld-stats [data-count]")}
+    check("starting page shows the real counts", shown.get("students") == "3" and shown.get("posts") == "2" and shown.get("connections") == "1", shown)
+    check("members-only: no 'Open local demo' button", not d.find_element(By.ID, "ld-demo-btn").is_displayed())
+
+    # Returning signed-in visitor (Aditya): goes straight into the app
+    d.execute_script("sessionStorage.setItem('geu_student_email','aditya@geu.ac.in'); sessionStorage.setItem('geu_student_id','1');")
     d.get("http://127.0.0.1:8090/")
     WebDriverWait(d, 20).until(lambda x: len(x.find_elements(By.CSS_SELECTOR, ".student-card")) == 3)
+    check("signed in: starting page skipped", not d.find_element(By.ID, "landing").is_displayed())
     time.sleep(1)
     cards = " ".join(c.text for c in d.find_elements(By.CSS_SELECTOR, ".student-card"))
     check("malicious department shown as plain text", "<img src=x" in cards, cards[:200])
@@ -92,7 +116,6 @@ try:
     d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="feed"]')); time.sleep(1)
     authors = [e.text for e in d.find_elements(By.CSS_SELECTOR, "#feed-timeline .post-author")]
     check("feed shows author names (not 'Student #undefined')", authors == ["Aditya Bagri", "Mallory"], authors)
-    check("no edit/delete buttons when signed out", len(d.find_elements(By.CSS_SELECTOR, "#feed-timeline .post-action-btn")) == 0)
 
     # Simulate a signed-in user, then double-click Publish
     inject("""sessionStorage.setItem('geu_student_email','aditya@geu.ac.in');
@@ -223,6 +246,65 @@ try:
     check("opening the chat clears the badge", "hidden" in badge().get_attribute("class"), badge().text)
     row = conn.execute("SELECT last_read_id FROM message_reads WHERE reader_id = 1 AND partner_id = 2").fetchone()
     check("read pointer saved up to that message", row and row[0] == mid, row)
+
+    # About -> starting page with "Back to the app"; sign out -> starting page
+    d.execute_script("arguments[0].click()", d.find_element(By.ID, "btn-about")); time.sleep(1.5)
+    labels = [b.text for b in d.find_elements(By.CSS_SELECTOR, '[data-landing-action="primary"]') if b.is_displayed()]
+    check("About shows the starting page with 'Back to the app'", d.find_element(By.ID, "landing").is_displayed() and any("Back to the app" in t for t in labels), labels)
+    d.execute_script("document.querySelector('[data-landing-action=\"primary\"]').click()"); time.sleep(1.5)
+    check("'Back to the app' returns to the app", not d.find_element(By.ID, "landing").is_displayed())
+    d.execute_script("window.__beforeSignOut = 1; sessionStorage.setItem('msal.fake-account-key', 'x'); handleMicrosoftLogout()")
+    WebDriverWait(d, 20).until(lambda x: x.execute_script("return window.__beforeSignOut === undefined && document.readyState === 'complete'")
+                               and "landing-active" in x.find_element(By.TAG_NAME, "body").get_attribute("class"))
+    time.sleep(1.5)
+    check("sign out returns to the starting page", d.find_element(By.ID, "landing").is_displayed()
+          and d.execute_script("return sessionStorage.getItem('geu_student_email')") is None)
+    check("sign out reloads the page and wipes the whole tab session", d.execute_script("return sessionStorage.length") == 0)
+    check("after sign out no student cards or chat contacts remain in the DOM",
+          len(d.find_elements(By.CSS_SELECTOR, ".student-card")) == 0
+          and len(d.find_elements(By.CSS_SELECTOR, "#chat-partners-list .chat-contact, #chat-partners-list [data-partner-id]")) == 0
+          and "Mallory" not in d.find_element(By.ID, "chat-partners-list").get_attribute("innerHTML")
+          and "hello from python api" not in d.find_element(By.ID, "feed-timeline").get_attribute("innerHTML"))
+    check("starting page: pixel cat hidden", not any(e.is_displayed() for e in d.find_elements(By.CSS_SELECTOR, ".cat-companion-wrapper")))
+
+    # First sign-in of a brand-new student: profile created empty, then "Complete your profile"
+    inject("""window.getIdToken = async () => { const e = sessionStorage.getItem('geu_student_email'); return e ? 'test-' + e : null; };
+              window.handleMicrosoftLogin = () => onMicrosoftAuthSuccess('New Student', 'newbie@geu.ac.in');""")
+    d.execute_script("document.querySelector('[data-landing-action=\"primary\"]').click()"); time.sleep(4)
+    row = conn.execute("SELECT skills, interests FROM students WHERE email = 'newbie@geu.ac.in'").fetchone()
+    check("new profile starts with no fake skills/interests", row is not None and list(row[0]) == [] and list(row[1]) == [], row)
+    check("'Complete your profile' opens for a new student", d.find_element(By.ID, "modal-onboarding").is_displayed())
+    d.find_element(By.ID, "onb-department").send_keys("ECE")
+    d.execute_script("const s=document.getElementById('onb-year'); s.value='3'; s.dispatchEvent(new Event('change'));")
+    d.find_element(By.ID, "onb-skills-input").send_keys("Rust\n")
+    d.find_element(By.ID, "onb-interests-input").send_keys("Robotics\n")
+    d.find_element(By.ID, "onb-save").click(); time.sleep(4)
+    row = conn.execute("SELECT department, year, skills, interests FROM students WHERE email = 'newbie@geu.ac.in'").fetchone()
+    check("saving the profile stores department, year, skills, interests", row and row[0] == "ECE" and row[1] == 3 and list(row[2]) == ["Rust"] and list(row[3]) == ["Robotics"], row)
+    check("profile step closes after saving", not d.find_element(By.ID, "modal-onboarding").is_displayed())
+    check("fresh sign-in ends inside the app", not d.find_element(By.ID, "landing").is_displayed()
+          and len(d.find_elements(By.CSS_SELECTOR, ".student-card")) >= 3)
+
+    # Signed-in student with no skills and no interests: step is offered although isNew is false
+    sid = conn.execute("INSERT INTO students (name,email,department,year,skills,interests) VALUES ('Empty','empty@geu.ac.in','CSE',2,'{}','{}') RETURNING id").fetchone()[0]
+    d.execute_script("sessionStorage.clear(); sessionStorage.setItem('geu_student_email','empty@geu.ac.in'); sessionStorage.setItem('geu_student_id', arguments[0]);", str(sid))
+    d.get("http://127.0.0.1:8090/")
+    WebDriverWait(d, 20).until(lambda x: x.find_element(By.ID, "modal-onboarding").is_displayed())
+    check("empty profile gets the profile step even when not new", d.find_element(By.ID, "modal-onboarding").is_displayed())
+    check("app behind the profile step is inert", d.execute_script("return document.getElementById('navbar').inert && document.querySelector('.app-layout').inert"))
+    d.execute_script("document.getElementById('onb-error').textContent='stale'; document.getElementById('onb-error').hidden=false;")
+    d.execute_script("document.getElementById('modal-onboarding').dispatchEvent(new MouseEvent('click',{bubbles:true})); document.activeElement && document.activeElement.blur();")
+    from selenium.webdriver.common.action_chains import ActionChains
+    from selenium.webdriver.common.keys import Keys
+    ActionChains(d).send_keys(Keys.TAB).perform(); time.sleep(0.3)
+    check("Tab with focus outside the modal is pulled back into it", d.execute_script("return document.getElementById('modal-onboarding').contains(document.activeElement)"))
+    d.find_element(By.ID, "onb-skip").click(); time.sleep(0.8)
+    check("Skip closes the profile step", not d.find_element(By.ID, "modal-onboarding").is_displayed())
+    act = d.execute_script("const a=document.activeElement; return {tag:a.tagName, vis: !!(a.offsetParent||a.getClientRects().length)}")
+    check("after Skip, focus is on a visible element", act["tag"] != "BODY" and act["vis"], act)
+    check("app is no longer inert after Skip", not d.execute_script("return document.getElementById('navbar').inert || document.querySelector('.app-layout').inert"))
+    d.get("http://127.0.0.1:8090/"); time.sleep(4)
+    check("after Skip the step is not offered again in this tab session", not d.find_element(By.ID, "modal-onboarding").is_displayed())
 finally:
     d.quit(); srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")

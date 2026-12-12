@@ -9,7 +9,8 @@ from psycopg import RawCursor
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives import hashes
 
-conn = psycopg.connect("host=127.0.0.1 port=55432 dbname=neondb user=postgres password=localtest",
+PG_PORT = int(os.environ.get("CC_PG_PORT", "55432"))
+conn = psycopg.connect(f"host=127.0.0.1 port={PG_PORT} dbname=neondb user=postgres password=localtest",
                        autocommit=True, cursor_factory=RawCursor)
 class UnknownStr(psycopg.adapt.Dumper):
     oid = 0
@@ -81,7 +82,10 @@ ALICE, BOB, CAROL = token("alice@geu.ac.in", "Alice"), token("Bob@GEU.ac.in", "B
 
 print("== token verification")
 st, d = call("POST", "/api/students", {}); check("no token -> 401", st == 401, (st, d))
-check("valid token accepted", call("POST", "/api/students", {}, ALICE)[0] == 200)
+st, first = call("POST", "/api/students", {}, ALICE)
+check("valid token accepted", st == 200)
+check("first sign-in: isNew true, no fake default skills/interests",
+      first.get("isNew") is True and first["skills"] == [] and first["interests"] == [], first)
 bad = ALICE[:-6] + ("AAAAAA" if not ALICE.endswith("AAAAAA") else "BBBBBB")
 check("tampered signature -> 401", call("POST", "/api/students", {}, bad)[0] == 401)
 h, p, s = ALICE.split(".")
@@ -106,9 +110,10 @@ check("sign-in returns own profile; name/email from token, not body", st == 200 
 st, a2 = call("POST", "/api/students", {"department": "XYZ"}, ALICE)
 check("second sign-in returns same profile (no duplicate)", st == 200 and a2["id"] == a["id"] and a2["department"] == a["department"], a2)
 _, b = call("POST", "/api/students", {}, BOB)
+check("later sign-ins: isNew false", a.get("isNew") is False and a2.get("isNew") is False, (a, a2))
 check("email case-insensitive (Bob@GEU -> bob@geu)", b["email"] == "bob@geu.ac.in", b)
 _, c = call("POST", "/api/students", {}, CAROL)
-st, lst = call("GET", "/api/students")
+st, lst = call("GET", "/api/students", tok=ALICE)
 check("public student list has no emails", st == 200 and len(lst) == 3 and all("email" not in s for s in lst), lst)
 check("update own profile", call("POST", f"/api/students/{a['id']}/update", {"skills": ["C++"], "interests": [], "year": 2}, ALICE)[0] == 200)
 check("update someone else's profile -> 403", call("POST", f"/api/students/{b['id']}/update", {"skills": ["x"]}, ALICE)[0] == 403)
@@ -172,17 +177,20 @@ check("re-invite skipped; only new student invited", g_again["invited"] == [c["i
 check("still exactly one project team group", conn.execute("select count(*) from groups where is_project_group").fetchone()[0] == 1)
 st, t = call("GET", f"/api/project-posts/{pp['id']}/team", tok=ALICE)
 check("author sees team + pending invites", st == 200 and t["groupId"] == g["id"] and sorted(t["invitedIds"]) == sorted([b["id"], c["id"]]), t)
-st, t = call("GET", f"/api/project-posts/{pp['id']}/team")
+STRANGER = token("kept@geu.ac.in", "Kept")
+st, kept = call("POST", "/api/students", {"skills": ["Go"], "interests": ["Art"], "department": "ECE", "year": 3}, STRANGER)
+check("skills/interests sent in the body are still honoured on creation", st == 200 and kept["isNew"] is True and kept["skills"] == ["Go"] and kept["interests"] == ["Art"] and kept["department"] == "ECE", kept)
+st, t = call("GET", f"/api/project-posts/{pp['id']}/team", tok=STRANGER)
 check("others see members but not who was invited", st == 200 and t["memberIds"] == [a["id"]] and t["invitedIds"] == [], t)
 st, inv_b = call("GET", "/api/team-invites", tok=BOB)
 check("invited student sees the invitation", st == 200 and len(inv_b) == 1 and inv_b[0]["group"]["id"] == g["id"] and inv_b[0]["invitedBy"]["name"] == "Alice", inv_b)
 check("someone else can't accept it -> 403", call("POST", f"/api/team-invites/{inv_b[0]['id']}/accept", {}, CAROL)[0] == 403)
 st, d = call("POST", f"/api/team-invites/{inv_b[0]['id']}/accept", {}, BOB)
-check("accepting joins the team", st == 200 and b["id"] in call("GET", f"/api/project-posts/{pp['id']}/team")[1]["memberIds"], d)
+check("accepting joins the team", st == 200 and b["id"] in call("GET", f"/api/project-posts/{pp['id']}/team", tok=ALICE)[1]["memberIds"], d)
 check("answered invitation is gone -> 404", call("POST", f"/api/team-invites/{inv_b[0]['id']}/accept", {}, BOB)[0] == 404)
 _, inv_c = call("GET", "/api/team-invites", tok=CAROL)
 check("decline: not added to team", call("POST", f"/api/team-invites/{inv_c[0]['id']}/decline", {}, CAROL)[0] == 200
-      and c["id"] not in call("GET", f"/api/project-posts/{pp['id']}/team")[1]["memberIds"])
+      and c["id"] not in call("GET", f"/api/project-posts/{pp['id']}/team", tok=ALICE)[1]["memberIds"])
 _, g3 = call("POST", f"/api/project-posts/{pp['id']}/create-group", {"memberIds": [c["id"]]}, ALICE)
 _, inv_c = call("GET", "/api/team-invites", tok=CAROL)
 check("admin cancels a pending invitation", call("POST", f"/api/team-invites/{inv_c[0]['id']}/cancel", {}, ALICE)[0] == 200
@@ -250,11 +258,29 @@ check("remove connection", st == 200 and conn.execute("select count(*) from conn
 check("can't message after removal -> 403", call("POST", "/api/messages", {"receiverId": b["id"], "content": "x"}, ALICE)[0] == 403)
 check("unread from a removed connection no longer counts", call("GET", "/api/messages/unread", tok=ALICE)[1]["total"] == 0)
 
-print("== public reads still work without sign-in")
+print("== members-only reads, public stats")
 for pth in ["/api/students", "/api/connections", "/api/groups", "/api/posts", "/api/project-posts",
             f"/api/students/{a['id']}/friends", f"/api/students/{a['id']}/similar", f"/api/students/{a['id']}/suggestions",
-            f"/api/connections/mutual?a={a['id']}&b={b['id']}", f"/api/project-posts/{pp['id']}/top-k?k=3", f"/api/groups/{g2['id']}/posts"]:
-    check(f"GET {pth}", call("GET", pth)[0] == 200)
+            f"/api/connections/mutual?a={a['id']}&b={b['id']}", f"/api/project-posts/{pp['id']}/top-k?k=3", f"/api/groups/{g2['id']}/posts",
+            "/api/search?q=py", "/api/nonexistent-future-route"]:
+    check(f"GET {pth} anonymous -> 401", call("GET", pth)[0] == 401)
+    if "nonexistent" not in pth:
+        check(f"GET {pth} signed in -> 200", call("GET", pth, tok=ALICE)[0] == 200)
+check("bad token on a read -> 401", call("GET", "/api/students", tok=bad)[0] == 401)
+NOPROFILE = token("newbie@geu.ac.in", "Newbie")
+st, d = call("GET", "/api/students", tok=NOPROFILE)
+check("GEU account with no profile yet reads -> 403", st == 403, (st, d))
+check("non-GEU token reads -> 403", call("GET", "/api/students", tok=token("someone@gmail.com"))[0] == 403)
+st, d = call("GET", "/api/stats")
+check("/api/stats works anonymously", st == 200, (st, d))
+check("/api/stats has exactly the documented keys",
+      set(d) == {"students", "projects", "groups", "connections", "posts", "membersOnly"}, d)
+check("/api/stats counts are plain ints", all(type(d[k]) is int for k in ["students", "projects", "groups", "connections", "posts"]), d)
+check("/api/stats membersOnly is true", d["membersOnly"] is True, d)
+check("/api/stats counts are right", d["students"] >= 3 and d["projects"] >= 1 and d["groups"] >= 1, d)
+blob = json.dumps(d).lower()
+check("/api/stats leaks no names or emails", not any(x in blob for x in ["alice", "bob", "carol", "@", "geu.ac.in"]), d)
+check("/api/stats also fine with a token", call("GET", "/api/stats", tok=ALICE)[0] == 200)
 
 print("== demo data")
 check("demo/load disabled by default -> 403", call("POST", "/api/demo/load", {})[0] == 403)
@@ -268,9 +294,9 @@ check("empty post -> 400", call("POST", "/api/posts", {"content": "   "}, ALICE)
 check("5000-char post -> 400", call("POST", "/api/posts", {"content": "x"*5000}, ALICE)[0] == 400)
 check("60-char department -> 400 (not DB error)", call("POST", f"/api/students/{a['id']}/update", {"department": "d"*60, "skills": []}, ALICE)[0] == 400)
 check("too many skills -> 400", call("POST", f"/api/students/{a['id']}/update", {"department": "CSE", "skills": [str(i) for i in range(30)]}, ALICE)[0] == 400)
-check("bad k -> 400", call("GET", f"/api/project-posts/{pp['id']}/top-k?k=-1")[0] == 400)
+check("bad k -> 400", call("GET", f"/api/project-posts/{pp['id']}/top-k?k=-1", tok=ALICE)[0] == 400)
 call("POST", f"/api/students/{b['id']}/update", {"department": "CSE", "skills": ["c++", "Python"], "interests": []}, BOB)
-st, d = call("GET", f"/api/project-posts/{pp['id']}/top-k?k=5")
+st, d = call("GET", f"/api/project-posts/{pp['id']}/top-k?k=5", tok=ALICE)
 bob_row = [x for x in d["results"] if x["studentId"] == b["id"]][0]
 check("top-k matches 'c++' with required 'C++' (case-insensitive), shows student's spelling", bob_row["score"] > 0 and bob_row["matchedSkills"] == ["c++"], bob_row)
 
@@ -303,13 +329,13 @@ check("deleting the project keeps its team", conn.execute("select count(*) from 
 check("deleted project -> 404", call("POST", f"/api/project-posts/{pp['id']}/edit", {"projectTitle": "x"}, ALICE)[0] == 404)
 
 print("== group posts on the live table layout / admin leave")
-st, d = call("GET", f"/api/groups/{g2['id']}/posts")
+st, d = call("GET", f"/api/groups/{g2['id']}/posts", tok=ALICE)
 check("group posts list returns authorName", st == 200 and all("authorName" in x and "studentId" in x for x in d), d)
 check("admin cannot leave own group -> 400", call("POST", f"/api/groups/{g2['id']}/leave", {}, BOB)[0] == 400)
 
 print("== founders")
 conn.execute("INSERT INTO site_roles (student_id, role) VALUES (%d, 'founder')" % c["id"])
-st, lst = call("GET", "/api/students")
+st, lst = call("GET", "/api/students", tok=ALICE)
 check("directory shows founder role", [s["role"] for s in lst if s["id"] == c["id"]] == ["founder"] and all(s["role"] is None for s in lst if s["id"] != c["id"]), lst)
 _, fp2 = call("POST", "/api/posts", {"content": "unfit post"}, BOB)
 check("non-founder can't remove others' post -> 403", call("POST", f"/api/posts/{fp2['id']}/delete", {}, ALICE)[0] == 403)
@@ -326,13 +352,13 @@ check("founder still can't read others' DMs -> 403", call("GET", f"/api/messages
 print("== keyword search (Trie)")
 call("POST", "/api/posts", {"content": "Looking for a PyTorch and Python mentor"}, ALICE)
 call("POST", "/api/project-posts", {"projectTitle": "Robot Arm", "requiredSkills": ["C++", "ROS"]}, BOB)
-st, d = call("GET", "/api/search?q=py")
+st, d = call("GET", "/api/search?q=py", tok=ALICE)
 check("prefix finds post; suggestions alphabetical", st == 200 and len(d["posts"]) == 1 and d["suggestions"][:2] == ["python", "pytorch"], d)
-st, d = call("GET", "/api/search?q=robot%20c%2B%2B")
+st, d = call("GET", "/api/search?q=robot%20c%2B%2B", tok=ALICE)
 check("AND across words, project via title + skill (c++)", st == 200 and [p["projectTitle"] for p in d["projects"]] == ["Robot Arm"] and d["posts"] == [], d)
-check("no match -> empty", call("GET", "/api/search?q=zzzz")[1] == {"suggestions": [], "posts": [], "projects": []})
-check("empty query -> empty", call("GET", "/api/search?q=")[1]["posts"] == [])
-check("too-long query -> 400", call("GET", "/api/search?q=" + "a"*300)[0] == 400)
+check("no match -> empty", call("GET", "/api/search?q=zzzz", tok=ALICE)[1] == {"suggestions": [], "posts": [], "projects": []})
+check("empty query -> empty", call("GET", "/api/search?q=", tok=ALICE)[1]["posts"] == [])
+check("too-long query -> 400", call("GET", "/api/search?q=" + "a"*300, tok=ALICE)[0] == 400)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -32,10 +32,14 @@
 
 
   <link rel="stylesheet" href="style.css?v=3.2">
+  <link rel="stylesheet" href="landing.css?v=3">
+  <link rel="stylesheet" href="landing-demos.css?v=2">
   <link rel="stylesheet" href="cat-companion.css">
 
 
-  <link rel="icon" type="image/png" href="logo.png">
+  <link rel="icon" type="image/svg+xml" href="logo.svg?v=2">
+  <link rel="icon" type="image/png" href="logo.png?v=2">
+  <link rel="apple-touch-icon" href="logo.png?v=2">
 
 
   <!-- D3.js for interactive network graph -->
@@ -48,7 +52,256 @@
 </head>
 
 
-<body>
+<body class="ld-boot">
+  <noscript><p class="ld-noscript" role="alert">Campus Connect needs JavaScript. Please turn it on in your browser settings and reload this page.</p></noscript>
+  <!-- ======================= Landing page (starting page) ======================= -->
+  <div id="landing" class="landing" data-state="loading">
+    <a class="skip-link" href="#landing-main">Skip to content</a>
+
+    <header class="ld-bar" id="ld-bar">
+      <a class="ld-brand" href="#ld-top" aria-label="Campus Connect, top of page">
+        <img src="logo.svg?v=2" alt="" width="34" height="34">
+        <span>Campus Connect</span>
+      </a>
+      <nav class="ld-nav" aria-label="Page sections">
+        <a href="#why">Why</a>
+        <a href="#under-the-hood">Under the hood</a>
+        <a href="#how">How it works</a>
+        <a href="#team">Team</a>
+        <a href="#faq">FAQ</a>
+        <a href="#contact">Contact</a>
+      </nav>
+      <button type="button" class="ld-btn ld-btn-solid ld-bar-cta" data-landing-action="primary">
+        <span data-cta-label>Sign in with GEU Outlook</span>
+      </button>
+    </header>
+
+    <main id="landing-main" tabindex="-1">
+      <!-- Hero -->
+      <section class="ld-hero" id="ld-top" aria-labelledby="hero-title">
+        <canvas id="ld-net" class="ld-net" aria-hidden="true"></canvas>
+        <div class="ld-hero-inner">
+          <p class="ld-kicker">For students of Graphic Era (Deemed to be University), Dehradun</p>
+          <h1 id="hero-title">Find the teammate your project is missing.</h1>
+          <p class="ld-sub">List what you know and what you want to build. Campus Connect finds the students who fit, lets you connect with their consent, helps you form a team and gives you a private place to talk.</p>
+          <div class="ld-cta-row">
+            <button type="button" class="ld-btn ld-btn-solid ld-btn-lg" data-landing-action="primary">
+              <svg class="ld-ms" width="18" height="18" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+              <span data-cta-label>Sign in with GEU Outlook</span>
+            </button>
+            <button type="button" class="ld-btn ld-btn-ghost ld-btn-lg" id="ld-demo-btn" data-landing-action="demo" hidden>Open local demo</button>
+            <a class="ld-btn ld-btn-ghost ld-btn-lg" href="#how">See how it works</a>
+          </div>
+          <p class="ld-note" id="ld-members-note">Members only. Sign in with your @geu.ac.in or @graphicera.ac.in Microsoft account.</p>
+
+          <dl class="ld-stats" id="ld-stats" hidden aria-label="Live site totals">
+            <div><dt>students</dt><dd data-count="students">0</dd></div>
+            <div><dt>projects</dt><dd data-count="projects">0</dd></div>
+            <div><dt>groups</dt><dd data-count="groups">0</dd></div>
+            <div><dt>connections</dt><dd data-count="connections">0</dd></div>
+            <div><dt>posts</dt><dd data-count="posts">0</dd></div>
+          </dl>
+        </div>
+        <p class="ld-hero-cap" aria-hidden="true"><span class="ld-cap-dot"></span>Illustration: dots are students, a line appears when two of them share a skill or interest. Not real data.</p>
+      </section>
+
+      <!-- Why we built it -->
+      <!-- DRAFT COPY: written from the README for the team to rewrite in their own words. -->
+      <section class="ld-section ld-split" id="why" aria-labelledby="why-title">
+        <div class="ld-split-head">
+          <h2 id="why-title">Why we built it</h2>
+        </div>
+        <div class="ld-split-body ld-prose">
+          <p class="ld-lede">A good project needs the right mix of people, and on a big campus it is hard to know who they are.</p>
+          <p>Finding teammates with the skills you need for a project, a hackathon or a competition usually means asking around in the same few circles. Someone in another department may be exactly who you need, and neither of you would ever find out.</p>
+          <p>Campus Connect lets Graphic Era students find each other by skills and interests. You connect only with consent, you form teams around real projects, and you talk privately with the people you have connected with.</p>
+        </div>
+      </section>
+
+      <!-- Under the hood -->
+      <section class="ld-section ld-hood" id="under-the-hood" aria-labelledby="hood-title">
+        <div class="ld-section-head">
+          <h2 id="hood-title">Under the hood</h2>
+          <p>Suggestions, search and matching on Campus Connect are built on classic data structures. Here they are at work. Try them.</p>
+        </div>
+        <div class="ld-demos">
+          <article class="ld-demo" aria-labelledby="demo-graph-t">
+            <h3 id="demo-graph-t">People You May Know</h3>
+            <div class="dsa-demo" data-demo="graph"></div>
+            <p class="demo-note">Breadth-first search walks outward from you through friends of friends and ranks suggestions by mutual connections.</p>
+          </article>
+          <article class="ld-demo" aria-labelledby="demo-trie-t">
+            <h3 id="demo-trie-t">Keyword search and autocomplete</h3>
+            <div class="dsa-demo" data-demo="trie"></div>
+            <p class="demo-note">A Trie (prefix tree) matches the words you type against posts and projects.</p>
+          </article>
+          <article class="ld-demo" aria-labelledby="demo-heap-t">
+            <h3 id="demo-heap-t">Top-K teammate matching</h3>
+            <div class="dsa-demo" data-demo="heap"></div>
+            <p class="demo-note">A bounded min-heap keeps only the k best matches while scanning every student, in O(N log k).</p>
+          </article>
+          <article class="ld-demo" aria-labelledby="demo-jaccard-t">
+            <h3 id="demo-jaccard-t">Similar students</h3>
+            <div class="dsa-demo" data-demo="jaccard"></div>
+            <p class="demo-note">Jaccard similarity: shared skills and interests divided by all skills and interests the two students list.</p>
+          </article>
+          <article class="ld-demo ld-demo-wide" aria-labelledby="demo-hash-t">
+            <h3 id="demo-hash-t">Instant directory lookups</h3>
+            <div class="dsa-demo" data-demo="hash"></div>
+            <p class="demo-note">In the Campus Connect engine, hash maps find a student, post or group by ID, and inverted indexes list everyone with a given skill, interest or department.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section class="ld-section" id="how" aria-labelledby="how-title">
+        <div class="ld-section-head">
+          <h2 id="how-title">How it works</h2>
+        </div>
+        <ol class="ld-steps">
+          <li>
+            <span class="ld-step-n" aria-hidden="true">1</span>
+            <h3>Sign in with your GEU Microsoft account</h3>
+            <p>A Microsoft popup confirms who you are. Only Graphic Era accounts get in.</p>
+          </li>
+          <li>
+            <span class="ld-step-n" aria-hidden="true">2</span>
+            <h3>Set your department, year, skills and interests</h3>
+            <p>This is what other students and the matching code use to find you.</p>
+          </li>
+          <li>
+            <span class="ld-step-n" aria-hidden="true">3</span>
+            <h3>Connect, get matched, form teams, message</h3>
+            <p>Send requests, post a project, invite the best matches and chat with your connections.</p>
+          </li>
+        </ol>
+      </section>
+
+      <!-- Team -->
+      <section class="ld-section" id="team" aria-labelledby="team-title">
+        <div class="ld-section-head">
+          <h2 id="team-title">The team</h2>
+          <p>The core team that builds and runs Campus Connect.</p>
+        </div>
+        <ul class="ld-team">
+          <li class="ld-card" style="--a:#6366f1;--b:#38bdf8">
+            <span class="ld-mono" aria-hidden="true">VY</span>
+            <h3>Veeru Yadav</h3>
+            <p class="ld-role">Team lead · Platform</p>
+            <ul class="ld-tags"><li>Data layer</li><li>Hash maps &amp; inverted index</li><li>Messaging</li><li>Cloud &amp; deployment</li></ul>
+          </li>
+          <li class="ld-card" style="--a:#a855f7;--b:#6366f1">
+            <span class="ld-mono" aria-hidden="true">AB</span>
+            <h3>Aditya Bagri</h3>
+            <p class="ld-role">Social graph &amp; matching</p>
+            <ul class="ld-tags"><li>Network graph (BFS)</li><li>People You May Know</li><li>Similarity matching</li></ul>
+          </li>
+          <li class="ld-card" style="--a:#38bdf8;--b:#a855f7">
+            <span class="ld-mono" aria-hidden="true">TJ</span>
+            <h3>Tanvay Jain</h3>
+            <p class="ld-role">Ranking, projects &amp; frontend</p>
+            <ul class="ld-tags"><li>Top-K ranking</li><li>Projects &amp; teams</li><li>Frontend</li></ul>
+          </li>
+          <li class="ld-card" style="--a:#6366f1;--b:#a855f7">
+            <span class="ld-mono" aria-hidden="true">V</span>
+            <h3>Vivekanand</h3>
+            <p class="ld-role">Search</p>
+            <ul class="ld-tags"><li>Keyword search</li><li>Autocomplete</li></ul>
+          </li>
+        </ul>
+      </section>
+
+      <!-- FAQ -->
+      <section class="ld-section ld-split" id="faq" aria-labelledby="faq-title">
+        <div class="ld-split-head">
+          <h2 id="faq-title">Questions, answered</h2>
+        </div>
+        <div class="ld-split-body ld-faq">
+          <details><summary>Who can join?</summary><p>Students with a Graphic Era Microsoft account ending in @geu.ac.in or @graphicera.ac.in.</p></details>
+          <details><summary>How does sign-in work?</summary><p>You sign in through a Microsoft popup. The server verifies the Microsoft ID token (signature, tenant, app and expiry). Campus Connect never sees your password.</p></details>
+          <details><summary>Is my email visible to others?</summary><p>No. The student directory does not show emails.</p></details>
+          <details><summary>How do connections work?</summary><p>You send a request and the other student accepts or declines. After a decline, the same request can't be sent again for 7 days. You can remove a connection later.</p></details>
+          <details><summary>How do project teams work?</summary><p>Post a project with the skills it needs. Every student is scored by how closely their skills match the project's (Jaccard similarity), and a Top-K heap keeps the best matches. You invite them, and they join only if they accept. Each project has one team.</p></details>
+          <details><summary>Can I edit or delete what I post?</summary><p>Yes, your own feed, group and project posts. Group admins can remove posts in their group. Site moderators (the founders) can remove any post, project or group.</p></details>
+          <details><summary>How do I reach the team?</summary><p>Email <a href="mailto:jaintanvay15@gmail.com">jaintanvay15@gmail.com</a> or call <a href="tel:+918859479411">+91 88594 79411</a>. Details are also in Contact below.</p></details>
+        </div>
+      </section>
+
+      <!-- Contact -->
+      <section class="ld-section" id="contact" aria-labelledby="contact-title">
+        <div class="ld-section-head">
+          <h2 id="contact-title">Contact the team</h2>
+          <p>Questions, feedback or trouble signing in? Reach us directly.</p>
+        </div>
+        <div class="ld-contact">
+          <a class="ld-contact-card" href="mailto:jaintanvay15@gmail.com">
+            <span class="ld-contact-k">Email</span>
+            <span class="ld-contact-v">jaintanvay15@gmail.com</span>
+          </a>
+          <a class="ld-contact-card" href="tel:+918859479411">
+            <span class="ld-contact-k">Phone</span>
+            <span class="ld-contact-v">+91 88594 79411</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- Closing call -->
+      <section class="ld-closing" aria-labelledby="close-title">
+        <h2 id="close-title">Your next teammate is already on campus.</h2>
+        <button type="button" class="ld-btn ld-btn-solid ld-btn-lg" data-landing-action="primary"><span data-cta-label>Sign in with GEU Outlook</span></button>
+      </section>
+    </main>
+
+    <footer class="ld-footer">
+      <p>© 2026 Campus Connect · Independent platform, not an official Graphic Era (Deemed to be University) service.</p>
+      <p><a href="mailto:jaintanvay15@gmail.com">jaintanvay15@gmail.com</a> · <a href="tel:+918859479411">+91 88594 79411</a></p>
+    </footer>
+  </div>
+
+  <!-- First-sign-in profile step -->
+  <div class="modal-backdrop hidden" id="modal-onboarding" role="dialog" aria-modal="true" aria-labelledby="onb-title">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2 id="onb-title">Complete your profile</h2>
+      </div>
+      <form class="modal-form" id="form-onboarding" novalidate>
+        <p class="onb-intro">Your department, year, skills and interests are how other students and the matching code find you. You can change them any time with Edit Interests.</p>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="onb-department">Department</label>
+            <input type="text" id="onb-department" maxlength="50" placeholder="e.g. CSE" autocomplete="off" required>
+          </div>
+          <div class="form-group">
+            <label for="onb-year">Year</label>
+            <select id="onb-year" required>
+              <option value="">Select</option>
+              <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="onb-skills-input">Skills <span class="onb-count" id="onb-skills-count">0/20</span></label>
+          <div class="chip-field" data-chips="skills">
+            <ul class="chip-list" aria-label="Your skills"></ul>
+            <input type="text" id="onb-skills-input" maxlength="50" placeholder="Type a skill, press Enter" autocomplete="off">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="onb-interests-input">Interests <span class="onb-count" id="onb-interests-count">0/20</span></label>
+          <div class="chip-field" data-chips="interests">
+            <ul class="chip-list" aria-label="Your interests"></ul>
+            <input type="text" id="onb-interests-input" maxlength="50" placeholder="Type an interest, press Enter" autocomplete="off">
+          </div>
+        </div>
+        <p class="onb-error" id="onb-error" role="alert" hidden></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="onb-skip">Skip for now</button>
+          <button type="submit" class="btn btn-primary" id="onb-save">Save profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
 
 
   <!-- Header / Navigation Bar -->
@@ -63,8 +316,8 @@
       <div class="brand-logo">
 
 
-        <img src="logo.png" alt="Campus Connect Logo"
-          style="width:38px;height:38px;object-fit:contain;image-rendering:pixelated;border-radius:6px;">
+        <img src="logo.svg?v=2" alt="Campus Connect Logo"
+          style="width:38px;height:38px;object-fit:contain;">
 
 
       </div>
@@ -109,6 +362,8 @@
 
       </div>
     </div>
+    <button id="btn-about" class="btn btn-sm btn-ghost nav-about" type="button" title="About Campus Connect">About</button>
+
     <!-- Microsoft Outlook SSO for GEU -->
     <div class="nav-ms-auth" id="ms-auth-container">
       <button id="btn-ms-login" class="btn-ms-login" type="button" title="Sign in with Graphic Era Outlook">
@@ -1674,7 +1929,9 @@
 
 
 
-  <script src="app.js?v=3.3"></script>
+  <script src="landing.js?v=2"></script>
+  <script src="landing-demos.js?v=2"></script>
+  <script src="app.js?v=3.5"></script>
   <script src="cat-companion.js"></script>
 
 

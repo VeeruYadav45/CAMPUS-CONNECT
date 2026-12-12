@@ -17,14 +17,14 @@ Semester 3 PBL project (Data Structures + OOP), Dept. of CSE.
 | Project calls and Top-K teammates | Jaccard score plus a bounded min-heap, O(N log k); turn a project call into a team in one click |
 | Groups, group discussions, feed | Create, join and leave groups; members-only group posts |
 | Direct messages | Private, readable only by the two participants |
-| Sign-in | Microsoft (MSAL) in the browser; the server verifies the ID token (RS256, tenant, audience, expiry) |
+| Sign-in | Microsoft (MSAL) in the browser; the server verifies the ID token (RS256, tenant, audience, expiry). The public site is members-only: apart from the starting page's aggregate counts (`GET /api/stats`), everything needs a sign-in |
 
 ## Architecture
 
 The same frontend (`frontend/`) runs against either backend:
 
 - **Local C++ server** (`server.cpp`, port 8080): uses the in-memory DSA core in `include/` and `src/`. This is the graded part.
-- **Public site on Vercel:** `api/index.py` is a serverless Python function backed by Neon PostgreSQL. It uses parameterized SQL only, and writes require a verified sign-in.
+- **Public site on Vercel:** `api/index.py` is a serverless Python function backed by Neon PostgreSQL. It uses parameterized SQL only, and every route except the aggregate `GET /api/stats` requires a verified sign-in (reads and writes).
 
 ## Run locally
 
