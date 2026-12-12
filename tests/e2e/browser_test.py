@@ -3,7 +3,7 @@
 Sign-in is simulated: the dev server accepts "test-<email>" tokens instead of
 Microsoft ones (the real verification is covered by auth_e2e.py).
 """
-import sys, os, json, time, threading, importlib.util, mimetypes
+import sys, os, json, time, threading, importlib.util, mimetypes, struct, zlib
 from http.server import ThreadingHTTPServer
 import psycopg
 from psycopg import RawCursor
@@ -46,6 +46,8 @@ def real_query(sql, params=None):
         return {"rows": json.loads(json.dumps([dict(zip(cols, r)) for r in cur.fetchall()], default=str))}
 api.query_neon = real_query
 for s in api.SCHEMA_STATEMENTS: real_query(s)
+# the seeded students predate profiles: give them handles (the server backfills real rows the same way)
+conn.execute("UPDATE students SET handle = CASE id WHEN 1 THEN 'aditya.bagri' WHEN 2 THEN 'mallory' ELSE 'ravi' END WHERE handle IS NULL")
 if os.environ.get("FOUNDER"): conn.execute("INSERT INTO site_roles VALUES (1, 'founder')")
 post_requests = []
 get_requests = []
@@ -83,6 +85,11 @@ class Dev(api.handler):
 srv = ThreadingHTTPServer(("127.0.0.1", 8090), Dev)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
+def make_png(path, w=300, h=200):
+    raw = b"".join(b"\x00" + b"".join(bytes([x * 255 // w, y * 255 // h, 160]) for x in range(w)) for y in range(h))
+    def chunk(t, data): return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xffffffff)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
 results = []
 def check(name, cond, detail=""):
     results.append(bool(cond)); print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail}"))
@@ -102,6 +109,13 @@ try:
     shown = {e.get_attribute("data-count"): e.text for e in d.find_elements(By.CSS_SELECTOR, "#ld-stats [data-count]")}
     check("starting page shows the real counts", shown.get("students") == "3" and shown.get("posts") == "2" and shown.get("connections") == "1", shown)
     check("members-only: no 'Open local demo' button", not d.find_element(By.ID, "ld-demo-btn").is_displayed())
+    d.execute_script("location.hash = '#/u/aditya.bagri'"); time.sleep(1)
+    check("signed out: a profile address just shows the starting page", d.find_element(By.ID, "landing").is_displayed()
+          and not d.find_element(By.ID, "tab-profile").is_displayed())
+    d.refresh(); time.sleep(2.5)
+    check("signed out, fresh load on a profile address: still the starting page, nothing members-only requested",
+          d.find_element(By.ID, "landing").is_displayed() and set(get_requests) == {"/api/stats"}, get_requests)
+    d.execute_script("location.hash = ''; history.replaceState(null, '', location.pathname)")
 
     # Returning signed-in visitor (Aditya): goes straight into the app
     d.execute_script("sessionStorage.setItem('geu_student_email','aditya@geu.ac.in'); sessionStorage.setItem('geu_student_id','1');")
@@ -246,6 +260,128 @@ try:
     check("opening the chat clears the badge", "hidden" in badge().get_attribute("class"), badge().text)
     row = conn.execute("SELECT last_read_id FROM message_reads WHERE reader_id = 1 AND partner_id = 2").fetchone()
     check("read pointer saved up to that message", row and row[0] == mid, row)
+
+    # ---------------------------------------------------------------- profiles
+    def visible(sel): return [e for e in d.find_elements(By.CSS_SELECTOR, sel) if e.is_displayed()]
+    def wait_for(fn, t=12):
+        try: WebDriverWait(d, t).until(lambda x: fn()); return True
+        except Exception: return False
+    def pane_text(): return d.find_element(By.ID, "tab-profile").text
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="students"]')); time.sleep(1.5)
+    link = [e for e in d.find_elements(By.CSS_SELECTOR, ".student-card .student-name a.profile-link") if "Mallory" in e.text][0]
+    link.click()
+    check("clicking a student's name opens their profile at #/u/<handle>", wait_for(lambda: d.current_url.endswith("#/u/mallory") and d.find_element(By.ID, "tab-profile").is_displayed()), d.current_url)
+    check("someone else's profile: no Edit profile, shows Connected + Message", "Edit profile" not in pane_text() and "Connected" in pane_text() and "Message" in pane_text(), pane_text()[:200])
+    check("profile shows @handle and plain-text department", "@mallory" in pane_text() and "<img src=x" in pane_text())
+    check("profile name is a verified name, not editable here", not d.find_elements(By.CSS_SELECTOR, "#tab-profile input"))
+    d.back()
+    check("Back returns to the previous view", wait_for(lambda: d.find_element(By.ID, "tab-students").is_displayed() and not d.find_element(By.ID, "tab-profile").is_displayed()))
+    d.execute_script("location.hash = '#/u/ravi'"); time.sleep(1)
+    check("a stranger's profile shows the request state", "Requested" in pane_text() and "Message" not in pane_text(), pane_text()[:200])
+    d.execute_script("location.hash = '#/u/id/2'"); time.sleep(1)
+    check("#/u/id/<id> opens a profile too", "Mallory" in pane_text())
+
+    inject("updateMsAuthUI('Aditya Bagri', 'aditya@geu.ac.in')"); time.sleep(0.5)   # top bar as after a real sign-in
+    d.find_element(By.ID, "btn-my-profile").click()
+    check("My profile opens my own profile", wait_for(lambda: d.current_url.endswith("#/u/aditya.bagri") and "Edit profile" in pane_text()), d.current_url)
+    check("own profile shows no Connect button", "Connect" not in pane_text().replace("connections", ""))
+    d.find_element(By.ID, "btn-edit-profile").click(); time.sleep(0.5)
+    check("Edit profile opens the editor with my handle", d.find_element(By.ID, "modal-edit-profile").is_displayed() and d.find_element(By.ID, "edit-handle").get_attribute("value") == "aditya.bagri")
+    check("name is not an editable field", not d.find_elements(By.ID, "edit-name"))
+    n0 = len(post_requests)
+    h = d.find_element(By.ID, "edit-handle"); h.clear(); h.send_keys("@Aditya Bagri")
+    check("handle with a space: clear inline message", "space" in d.find_element(By.ID, "ep-handle-msg").text.lower(), d.find_element(By.ID, "ep-handle-msg").text)
+    d.find_element(By.ID, "ep-save").click(); time.sleep(1.5)
+    check("handle with a space: nothing sent, editor stays open", len(post_requests) == n0 and d.find_element(By.ID, "modal-edit-profile").is_displayed(), post_requests[n0:])
+    h.clear(); h.send_keys("mallory")
+    check("handle used by someone else: inline 'taken', no request", "taken" in d.find_element(By.ID, "ep-handle-msg").text.lower())
+    d.find_element(By.ID, "ep-save").click(); time.sleep(1.5)
+    check("taken handle: nothing saved", len(post_requests) == n0 and conn.execute("select handle from students where id=1").fetchone()[0] == "aditya.bagri")
+    # somebody else claims 'racer' after this page loaded: the server's 409 still reaches the form
+    conn.execute("UPDATE students SET handle='racer' WHERE id=3")
+    h.clear(); h.send_keys("racer")
+    d.find_element(By.ID, "ep-save").click(); time.sleep(3)
+    check("lost race (server 409): inline 'taken', nothing saved", "taken" in d.find_element(By.ID, "ep-handle-msg").text.lower()
+          and conn.execute("select handle from students where id=1").fetchone()[0] == "aditya.bagri" and d.find_element(By.ID, "modal-edit-profile").is_displayed())
+    conn.execute("UPDATE students SET handle='ravi' WHERE id=3")
+    h.clear(); h.send_keys("Aditya.Dev")
+    d.find_element(By.ID, "edit-bio").send_keys(XSS)
+    for bad in ("javascript:alert(1)", "http://example.com", "data:text/html,x"):
+        n1 = len(post_requests)
+        l0 = d.find_element(By.ID, "edit-link-0"); l0.clear(); l0.send_keys(bad)
+        d.find_element(By.ID, "ep-save").click(); time.sleep(1.2)
+        check(f"link '{bad[:12]}' refused in the form", len(post_requests) == n1 and "https://" in d.find_element(By.ID, "ep-links-error").text, d.find_element(By.ID, "ep-links-error").text)
+    l0.clear(); l0.send_keys("https://github.com/aditya")
+    d.find_element(By.ID, "ep-save").click()
+    check("valid save closes the editor", wait_for(lambda: not d.find_element(By.ID, "modal-edit-profile").is_displayed(), 20))
+    time.sleep(1.5)
+    row = conn.execute("select handle, bio, links from students where id=1").fetchone()
+    check("handle is lower-cased and saved; bio and link stored", row[0] == "aditya.dev" and row[1] == XSS and list(row[2]) == ["https://github.com/aditya"], row)
+    check("address and profile update after saving", d.current_url.endswith("#/u/aditya.dev") and "@aditya.dev" in pane_text(), (d.current_url, pane_text()[:120]))
+    check("bio is shown as text and did not run", "<img src=x" in d.find_element(By.CSS_SELECTOR, "#tab-profile .pf-bio").text and d.find_element(By.TAG_NAME, "body").get_attribute("data-pwned") is None)
+    a = d.find_elements(By.CSS_SELECTOR, "#tab-profile .pf-links a")
+    check("link is shown only as a safe https link", len(a) == 1 and a[0].get_attribute("href") == "https://github.com/aditya"
+          and "noopener" in a[0].get_attribute("rel") and "nofollow" in a[0].get_attribute("rel") and a[0].get_attribute("target") == "_blank")
+    check("no javascript: / http: / data: anchors rendered anywhere", not d.find_elements(By.CSS_SELECTOR, 'a[href^="javascript:"], a[href^="data:"], a[href^="http:"]'))
+
+    # photo: not-an-image files are refused in the browser; a real PNG is cropped and stored
+    d.find_element(By.ID, "btn-edit-profile").click(); time.sleep(0.5)
+    d.execute_script("const f=document.getElementById('edit-photo-file'); f.hidden=false; f.style.display='block';")
+    fi = d.find_element(By.ID, "edit-photo-file")
+    notes = OUT + "/notes.txt"; open(notes, "w").write("hello")
+    fake = OUT + "/fake.jpg"; open(fake, "wb").write(b"%PDF-1.4 not really a jpeg" * 20)
+    huge = OUT + "/huge.png"; open(huge, "wb").write(b"\x89PNG\r\n\x1a\n" + b"\0" * (16 * 1024 * 1024))
+    n2 = len(post_requests)
+    for label, path, want in (("a text file", notes, "isn't a photo"), ("a PDF renamed .jpg", fake, "read that image"), ("a 16 MB image", huge, "15 MB")):
+        fi.send_keys(path); time.sleep(1)
+        msg = d.find_element(By.ID, "ep-photo-error")
+        check(f"photo: {label} is refused with a clear message", msg.is_displayed() and want in msg.text, msg.text)
+    check("photo: refused files sent no upload and opened no crop", len(post_requests) == n2 and not d.find_element(By.ID, "ep-crop").is_displayed(), post_requests[n2:])
+    png = OUT + "/photo.png"; make_png(png)
+    fi.send_keys(png); time.sleep(1)
+    check("photo: a PNG opens the crop area", d.find_element(By.ID, "ep-crop").is_displayed() and not d.find_element(By.ID, "ep-photo-error").is_displayed())
+    from selenium.webdriver.common.action_chains import ActionChains as AC
+    d.execute_script("const z=document.getElementById('edit-photo-zoom'); z.value='1.8'; z.dispatchEvent(new Event('input'))")
+    cv = d.find_element(By.ID, "ep-crop-canvas")
+    AC(d).move_to_element(cv).click_and_hold().move_by_offset(-30, -10).release().perform(); time.sleep(0.3)
+    d.save_screenshot(OUT + "/editor_crop_1440.png")
+    d.find_element(By.ID, "ep-save").click()
+    check("photo: saving closes the editor", wait_for(lambda: not d.find_element(By.ID, "modal-edit-profile").is_displayed(), 25))
+    time.sleep(1.5)
+    av = conn.execute("select mime, length(data) from student_avatars where student_id=1").fetchone()
+    check("photo: 256x256 image stored (small, webp or jpeg)", av and av[0] in ("image/webp", "image/jpeg") and av[1] < 150 * 1024, av)
+    imgs = d.find_elements(By.CSS_SELECTOR, "#tab-profile .pf-ring img")
+    check("photo: shown on my profile", len(imgs) == 1 and imgs[0].get_attribute("src").split("/api/avatars/")[-1].isalnum()
+          and d.execute_script("return arguments[0].naturalWidth", imgs[0]) == 256)
+    d.save_screenshot(OUT + "/own_profile_1440.png")
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="students"]')); time.sleep(1.5)
+    card_img = [c.find_elements(By.CSS_SELECTOR, ".av img") for c in d.find_elements(By.CSS_SELECTOR, ".student-card") if "Aditya" in c.text]
+    check("photo: directory card shows it as an <img>", card_img and len(card_img[0]) == 1 and card_img[0][0].get_attribute("src").find("/api/avatars/") > 0)
+    d.execute_script("document.querySelector('.student-card .av img').src = '/api/avatars/' + '0'.repeat(32)"); time.sleep(1.5)
+    check("photo: a missing photo falls back to the monogram", not [c for c in d.find_elements(By.CSS_SELECTOR, ".student-card") if "Aditya" in c.text and c.find_elements(By.CSS_SELECTOR, ".av img")]
+          and [c for c in d.find_elements(By.CSS_SELECTOR, ".student-card") if "Aditya" in c.text and c.find_element(By.CSS_SELECTOR, ".av-mono").is_displayed()])
+    check("avatar also shown in the top bar and feed", d.execute_script("return document.querySelectorAll('#ms-user-avatar .av, #feed-creator-avatar .av').length") >= 2)
+
+    # Same frontend on the local C++ server: no handle/bio/links/avatarUrl
+    inject("State.students = State.students.map(({handle, bio, links, avatarUrl, ...r}) => r); renderStudentsGrid(); openProfile(1);")
+    time.sleep(1.5)
+    check("without profile fields: links use #/u/id/<id>, monogram avatars, no errors",
+          d.current_url.endswith("#/u/id/1") and "Edit profile" in pane_text() and not d.find_elements(By.CSS_SELECTOR, "#tab-profile img"))
+    d.find_element(By.ID, "btn-edit-profile").click(); time.sleep(0.5)
+    check("without profile fields: editor hides handle/bio/links/photo",
+          d.find_element(By.ID, "edit-department").is_displayed() and not d.find_element(By.ID, "edit-handle").is_displayed()
+          and not d.find_element(By.ID, "edit-bio").is_displayed() and not d.find_element(By.ID, "ep-photo-choose").is_displayed())
+    d.find_element(By.ID, "btn-cancel-edit-profile").click()
+
+    # reload on the address reopens the profile; unknown handle -> not found; Back
+    d.execute_script("location.hash = '#/u/aditya.dev'"); time.sleep(0.5)
+    d.refresh()
+    check("reloading #/u/<handle> reopens that profile", wait_for(lambda: d.find_element(By.ID, "tab-profile").is_displayed() and "@aditya.dev" in pane_text(), 25), d.current_url)
+    d.execute_script("location.hash = '#/u/nobody.here'"); time.sleep(1)
+    check("unknown handle shows 'Profile not found'", "Profile not found" in pane_text())
+    d.execute_script("location.hash = ''"); time.sleep(1)
+    check("clearing the address leaves the profile view", not d.find_element(By.ID, "tab-profile").is_displayed())
+    d.execute_script("arguments[0].click()", d.find_element(By.CSS_SELECTOR, '.nav-item[data-tab="feed"]')); time.sleep(1)
 
     # About -> starting page with "Back to the app"; sign out -> starting page
     d.execute_script("arguments[0].click()", d.find_element(By.ID, "btn-about")); time.sleep(1.5)

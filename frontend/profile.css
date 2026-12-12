@@ -1,0 +1,275 @@
+/* ==========================================================================
+   Campus Connect - profiles: avatars, profile page, editor
+   Uses the tokens from style.css :root.
+   ========================================================================== */
+
+/* --- Avatars: round photo over a gradient monogram -------------------- */
+.av {
+  --av: 44px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--av);
+  height: var(--av);
+  border-radius: 50%;
+  overflow: hidden;
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: calc(var(--av) * 0.4);
+  line-height: 1;
+  vertical-align: middle;
+  background: linear-gradient(135deg, var(--primary), var(--accent));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.av-xs { --av: 20px; }
+.av-sm { --av: 32px; }
+.av-md { --av: 46px; }
+.av-lg { --av: 76px; }
+.av-xl { --av: 124px; }
+.av-g1 { background: linear-gradient(135deg, var(--accent-purple), var(--primary)); }
+.av-g2 { background: linear-gradient(135deg, var(--accent), #6366f1); }
+.av-g3 { background: linear-gradient(135deg, #8b5cf6, var(--accent)); }
+.av-g4 { background: linear-gradient(135deg, #4f46e5, var(--accent-purple)); }
+.av-mono { position: relative; z-index: 0; letter-spacing: 0.02em; }
+.av > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 1;
+  background: #111726;
+}
+.av-link { display: inline-flex; border-radius: 50%; flex-shrink: 0; }
+.av-link:focus-visible, .profile-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.founder-avatar.av { color: #1f1300; }
+
+/* The existing avatar slots now just frame an .av */
+.user-avatar-sm:has(.av) { background: none; width: auto; height: auto; }
+.user-avatar-sm .av { --av: 32px; }
+.student-card-header .av-link { align-self: flex-start; }
+.person-line { display: inline-flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.member-chip { display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+.chat-partner-item > .av { margin-right: 0.1rem; }
+
+/* Names anywhere in the app lead to the profile */
+.profile-link { color: inherit; text-decoration: none; border-radius: 3px; }
+.profile-link:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+
+/* --- Top bar button ---------------------------------------------------- */
+.my-profile-btn { display: inline-flex; align-items: center; gap: 0.45rem; }
+.my-profile-avatar { display: inline-flex; }
+.my-profile-avatar:empty { display: none; }
+.ms-badge { cursor: pointer; }
+
+/* --- Profile page ------------------------------------------------------ */
+.pf-wrap { max-width: 860px; margin: 0 auto; }
+
+.pf-hero {
+  --h1: var(--primary); --h2: var(--accent);
+  position: relative;
+  background: var(--bg-card);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-glow);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  padding: 0 2rem 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+.pf-hero.hue-1 { --h1: var(--accent-purple); --h2: var(--primary); }
+.pf-hero.hue-2 { --h1: var(--accent); --h2: #6366f1; }
+.pf-hero.hue-3 { --h1: #8b5cf6; --h2: var(--accent); }
+.pf-hero.hue-4 { --h1: #4f46e5; --h2: var(--accent-purple); }
+
+.pf-banner {
+  height: 132px;
+  margin: 0 -2rem;
+  background:
+    radial-gradient(120% 140% at 85% 0%, color-mix(in srgb, var(--h2) 55%, transparent), transparent 60%),
+    radial-gradient(90% 120% at 10% 100%, color-mix(in srgb, var(--h1) 60%, transparent), transparent 65%),
+    #0c1220;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.pf-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: end;
+  gap: 1.25rem;
+  margin-top: -62px;
+}
+
+/* the one memorable thing: a gradient story-ring around the photo */
+.pf-ring {
+  padding: 4px;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, var(--primary), var(--accent), var(--accent-purple), var(--primary));
+  box-shadow: 0 10px 30px -8px var(--primary-glow);
+}
+.pf-ring .av { border: 4px solid var(--bg-dark); box-sizing: content-box; box-shadow: none; }
+.pf-ring.is-founder { background: conic-gradient(from 210deg, #f59e0b, #fde68a, #f97316, #f59e0b); box-shadow: 0 10px 30px -8px rgba(245, 158, 11, 0.55); }
+.pf-ring .founder-avatar { box-shadow: none; }
+
+.pf-ident { min-width: 0; padding-bottom: 0.35rem; }
+.pf-name {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.1rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.pf-handle { font-family: var(--font-mono); font-size: 0.92rem; color: var(--accent); margin-top: 0.15rem; overflow-wrap: anywhere; }
+.pf-handle-id { color: var(--text-faint); }
+.pf-dept { font-size: 0.85rem; color: var(--text-muted); margin-top: 0.2rem; }
+
+.pf-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; justify-content: flex-end; padding-bottom: 0.45rem; }
+.pf-actions .badge-pill { margin-left: 0; font-size: 0.78rem; padding: 0.35rem 0.8rem; }
+
+.pf-stats { display: flex; gap: 2rem; flex-wrap: wrap; }
+.pf-stats > div { display: flex; align-items: baseline; gap: 0.4rem; }
+.pf-stats dd { order: -1; font-family: var(--font-display); font-weight: 700; font-size: 1.25rem; }
+.pf-stats dt { font-size: 0.85rem; color: var(--text-muted); }
+
+.pf-bio { max-width: 62ch; font-size: 0.97rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pf-bio-empty { color: var(--text-faint); font-style: italic; }
+
+.pf-links { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pf-links a {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glow);
+  background: rgba(99, 102, 241, 0.08);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  text-decoration: none;
+  transition: var(--transition);
+}
+.pf-links a:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+.pf-links a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pf-link-dot { width: 7px; height: 7px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-purple)); flex-shrink: 0; }
+.pf-link-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pf-tags { display: flex; flex-direction: column; gap: 0.7rem; padding-top: 1rem; border-top: 1px solid var(--border-color); }
+.pf-tagrow { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.75rem; align-items: baseline; }
+.pf-tags-label { font-size: 0.82rem; font-weight: 600; color: var(--text-muted); }
+
+.pf-tabs { display: flex; gap: 0.25rem; margin: 1.75rem 0 1rem; border-bottom: 1px solid var(--border-color); }
+.pf-tabs button {
+  position: relative;
+  background: none; border: none; cursor: pointer;
+  padding: 0.7rem 1.1rem;
+  font: 600 0.92rem var(--font-main);
+  color: var(--text-muted);
+  transition: color 0.2s;
+}
+.pf-tabs button span { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-faint); margin-left: 0.3rem; }
+.pf-tabs button:hover { color: var(--text-main); }
+.pf-tabs button[aria-selected="true"] { color: var(--text-main); }
+.pf-tabs button[aria-selected="true"]::after {
+  content: ''; position: absolute; left: 0.6rem; right: 0.6rem; bottom: -1px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+}
+.pf-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+
+.pf-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+.pf-item {
+  display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 1rem 1.15rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  font: inherit;
+}
+.pf-item-btn { cursor: pointer; transition: var(--transition); }
+.pf-item-btn:hover { border-color: var(--border-glow); background: rgba(99, 102, 241, 0.08); }
+.pf-item-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pf-item-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: 0.95rem; }
+.pf-item-title { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; }
+.pf-item-meta { font-size: 0.75rem; color: var(--text-faint); }
+.pf-empty { padding: 2.25rem 1rem; text-align: center; color: var(--text-muted); border: 1px dashed var(--border-glow); border-radius: var(--radius-md); font-size: 0.92rem; }
+
+.pf-notfound { text-align: center; padding: 4rem 1rem; display: flex; flex-direction: column; align-items: center; gap: 0.75rem; }
+.pf-notfound h1 { font-family: var(--font-display); font-size: 1.8rem; }
+.pf-notfound p { color: var(--text-muted); max-width: 40ch; }
+.pf-nf-mark {
+  width: 84px; height: 84px; border-radius: 50%;
+  display: grid; place-items: center;
+  font: 700 2.2rem var(--font-display); color: var(--text-faint);
+  border: 2px dashed var(--border-glow);
+}
+
+/* --- Editor ------------------------------------------------------------ */
+.ep-box { max-height: calc(100dvh - 3rem); overflow-y: auto; max-width: 600px; }
+.ep-box .modal-header { position: sticky; top: 0; background: #111726; z-index: 2; }
+.ep-box [hidden]:not(input) { display: none !important; }
+.ep-form textarea { resize: vertical; min-height: 72px; }
+.ep-dept-row { grid-template-columns: 1fr 120px; }
+.ep-hint { font-size: 0.78rem; color: var(--text-faint); }
+.ep-error { font-size: 0.8rem; color: #fca5a5; }
+.ep-ok { color: #6ee7b7; }
+.ep-count { text-align: right; font-family: var(--font-mono); }
+.ep-count.is-near { color: var(--warning); }
+.ep-form-error { padding: 0.6rem 0.8rem; border: 1px solid rgba(239, 68, 68, 0.4); border-radius: var(--radius-sm); background: rgba(239, 68, 68, 0.08); }
+
+.ep-photo { display: flex; align-items: center; gap: 1.1rem; }
+.ep-photo-actions { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; }
+.ep-photo-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.ep-crop { display: flex; gap: 1.25rem; align-items: center; padding: 1rem; border: 1px solid var(--border-glow); border-radius: var(--radius-md); background: rgba(99, 102, 241, 0.06); }
+.ep-crop-stage { position: relative; width: 240px; max-width: 100%; flex-shrink: 0; border-radius: 50%; }
+.ep-crop-stage::after { /* circular guide: what lies outside the circle is still saved, but dimmed */
+  content: ''; position: absolute; inset: 0; border-radius: 4px; pointer-events: none;
+  background: radial-gradient(circle at center, transparent 69.5%, rgba(5, 7, 11, 0.62) 70%);
+}
+#ep-crop-canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 4px; cursor: grab; touch-action: none; background: #0c1220; }
+#ep-crop-canvas.is-dragging { cursor: grabbing; }
+#ep-crop-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ep-crop-side { display: flex; flex-direction: column; gap: 0.55rem; align-items: flex-start; min-width: 0; flex: 1; }
+.ep-crop-side label { font-size: 0.82rem; font-weight: 600; color: var(--text-muted); }
+.ep-crop-side input[type="range"] { width: 100%; accent-color: var(--primary); }
+
+.ep-handle-wrap { position: relative; }
+.ep-at { position: absolute; left: 0.85rem; top: 50%; transform: translateY(-50%); color: var(--accent); font-family: var(--font-mono); pointer-events: none; }
+.ep-handle-wrap input { width: 100%; padding-left: 1.9rem; font-family: var(--font-mono); }
+input[aria-invalid="true"] { border-color: rgba(239, 68, 68, 0.6); }
+.ep-links { border: none; padding: 0; min-width: 0; }
+.ep-links legend { font-size: 0.82rem; font-weight: 600; color: var(--text-muted); margin-bottom: 0.45rem; padding: 0; }
+.ep-links input { width: 100%; margin-bottom: 0.45rem; }
+.ep-links .ep-error { margin-top: 0.1rem; }
+
+/* --- Narrow layouts ---------------------------------------------------
+   Container query: the app keeps its 250px sidebar on every screen, so what
+   matters is the width of the content column, not the window. */
+#tab-profile { container-type: inline-size; }
+@container (max-width: 600px) {
+  .pf-hero { padding: 0 1.1rem 1.35rem; }
+  .pf-banner { margin: 0 -1.1rem; height: 84px; }
+  .pf-head { grid-template-columns: minmax(0, 1fr); margin-top: -46px; gap: 0.8rem; justify-items: start; }
+  .pf-head .av-xl { --av: 88px; }
+  .pf-actions { justify-content: flex-start; padding-bottom: 0; }
+  .pf-ident { padding-bottom: 0; }
+  .pf-stats { gap: 1rem 1.25rem; }
+  .pf-tagrow { grid-template-columns: 1fr; gap: 0.3rem; }
+}
+@media (max-width: 640px) {
+  .ep-crop { flex-direction: column; align-items: stretch; }
+  .ep-crop-stage { align-self: center; }
+  .ep-photo { align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-links a, .pf-item-btn { transition: none; }
+}
+
+/* editor polish */
+.ep-box { scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.35) transparent; }
+.ep-box .modal-subtitle { font-size: 0.82rem; color: var(--text-muted); margin-top: 0.2rem; font-weight: 400; }
